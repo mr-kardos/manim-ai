@@ -1,0 +1,478 @@
+// Manim AI – the window.
+// Talks to the Rust side through `invoke` (setup, keychain, engine process) and receives
+// the Python engine's events as `agent-event`. See engine/manim_agent/bridge.py for the protocol.
+import './style.css';
+import { invoke, convertFileSrc } from '@tauri-apps/api/core';
+import { listen } from '@tauri-apps/api/event';
+import { marked } from 'marked';
+import { checkForUpdate, openLink, APP_VERSION } from './updates.js';
+import APP_ICON from '../src-tauri/icons/128x128.png?inline';
+
+const $ = s => document.querySelector(s);
+const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+marked.use({ renderer: { html: t => esc(t.raw ?? t.text ?? '') } });   // never render raw HTML from the model
+
+const LS_MODEL = 'manimai.model', LS_LAST = 'manimai.lastProject';
+const MODELS = { 'claude-sonnet-5-5': 'Claude Sonnet 5.5', 'claude-opus-5-5': 'Claude Opus 5.5' };
+const EXAMPLES = [
+  'A derivált mint az érintő meredeksége, egy mozgó ponttal az x² grafikonján',
+  'A Pitagorasz-tétel szemléletes bizonyítása átdarabolással',
+  'Négyszögjel közelítése Fourier-sorral, tagonként',
+  'Az egységkör és a szinuszfüggvény kapcsolata',
+];
+
+const state = {
+  model: localStorage.getItem(LS_MODEL) || 'claude-sonnet-5-5',
+  project: null,          // {id, title, path, versions, latest_video}
+  versions: [],
+  viewing: null,          // version number shown in the player
+  busy: false,
+  bubble: null,           // assistant message being streamed: {el, text}
+  pendingFirst: null,     // first message of a new project, sent once it is open
+  exportPath: null,
+  pid: null,             // engine process; events from an older one are ignored
+  env: null,
+};
+
+/* ------------------------------------------------------------------ helpers */
+function toast(text, ms = 4200) {
+  const t = $('#toast');
+  t.textContent = text; t.hidden = false;
+  clearTimeout(toast.t); toast.t = setTimeout(() => (t.hidden = true), ms);
+}
+const send = msg => invoke('agent_send', { msg }).catch(e => {
+  if (String(e).startsWith('not_running')) engineDown(); else toast(String(e));
+});
+const videoUrl = path => convertFileSrc(path) + '?t=' + Date.now();   // bust cache after re-renders
+
+/* ------------------------------------------------------------------ setup */
+async function boot() {
+  $('#ver').textContent = 'v' + APP_VERSION;
+  $('#logo').src = APP_ICON;
+  if (!window.__TAURI_INTERNALS__) { document.body.innerHTML = '<p style="padding:24px">Ez az oldal a Manim AI asztali alkalmazásban fut.</p>'; return; }
+  await listen('setup-progress', e => onSetupProgress(e.payload));
+  await listen('agent-event', e => onEvent(e.payload));
+  state.env = await invoke('env_status');
+  if (state.env.ready) return afterEnv();
+  showSetup();
+  if (state.env.engine_outdated) {     // app was updated: refresh the engine without asking
+    $('#setupLead').textContent = 'Frissült az alkalmazás – frissítem a motort is. Ez csak egy-két perc.';
+    for (const s of ['python', 'tex']) document.querySelector(`[data-step="${s}"]`).classList.add('done');
+    runInstall(false);
+  }
+}
+
+function showSetup() {
+  $('#setup').hidden = false; $('#app').hidden = true;
+  $('#setupInstall').hidden = false; $('#setupKey').hidden = true;
+}
+
+async function runInstall(full) {
+  $('#btnInstall').disabled = true;
+  $('#btnInstall').textContent = 'Telepítés folyamatban…';
+  $('#setupStatus').classList.remove('err');
+  $('#setupStatus').textContent = 'Telepítés folyamatban – nyugodtan hagyd futni.';
+  try {
+    await invoke('env_install', { full });
+    state.env = await invoke('env_status');
+    $('#setupStatus').textContent = 'Kész!';
+    afterEnv();
+  } catch (e) {
+    $('#setupStatus').classList.add('err');
+    $('#setupStatus').textContent = 'Nem sikerült: ' + String(e).split('\n')[0] + '\nNézd meg a Részleteket, ellenőrizd az internetkapcsolatot, majd próbáld újra.';
+    $('#btnInstall').textContent = 'Újrapróbálás';
+    $('#btnInstall').disabled = false;
+  }
+}
+
+function onSetupProgress(p) {
+  const li = document.querySelector(`[data-step="${p.step}"]`);
+  const log = $('#setupLog');
+  if (p.msg) { log.textContent += p.msg + '\n'; if (log.textContent.length > 60000) log.textContent = log.textContent.slice(-40000); log.scrollTop = log.scrollHeight; }
+  if (!li) return;
+  if (p.state === 'running' || p.state === 'log') {
+    li.classList.add('running');
+    if (p.state === 'running' && p.msg) $('#setupStatus').textContent = p.msg;
+    const bar = li.querySelector('.bar');
+    if (bar && p.pct != null) { bar.hidden = false; bar.querySelector('i').style.width = p.pct + '%'; }
+  }
+  if (p.state === 'done') { li.classList.remove('running'); li.classList.add('done'); li.querySelector('.bar')?.setAttribute('hidden', ''); }
+  if (p.state === 'error') li.classList.add('error');
+}
+
+async function afterEnv() {
+  if (!(await invoke('has_api_key'))) {
+    showSetup();
+    $('#setupInstall').hidden = true; $('#setupKey').hidden = false;
+    $('#keyInput').focus();
+    return;
+  }
+  $('#setup').hidden = true; $('#app').hidden = false;
+  if (!state.project) showEmpty();
+  startEngine();
+  checkForUpdate().then(u => {
+    if (!u) return;
+    const box = $('#update');
+    box.innerHTML = `${esc(u.message || 'Új verzió érhető el')} <b>v${esc(u.version)}</b><button class="small">Letöltés</button>`;
+    box.querySelector('button').onclick = () => openLink(u.url);
+    box.hidden = false;
+  });
+}
+
+/** Checks the key against the API before saving it, so typos are caught right away. */
+async function verifyKey(key) {
+  const r = await fetch('https://api.anthropic.com/v1/models?limit=1', {
+    headers: { 'x-api-key': key, 'anthropic-version': '2023-06-01', 'anthropic-dangerous-direct-browser-access': 'true' },
+  }).catch(() => null);
+  if (!r) return 'Nem érem el az Anthropic szerverét. Van internetkapcsolat?';
+  if (r.status === 401) return 'Ez a kulcs nem érvényes. Másold be újra a console.anthropic.com oldalról.';
+  if (r.status === 403) return 'A kulcs érvényes, de nincs jogosultsága. Nézd meg a fiókod beállításait.';
+  return null;   // other statuses (rate limits etc.) don't mean the key is wrong
+}
+
+async function saveKey(input, statusEl) {
+  const key = input.value.trim();
+  if (!key) return false;
+  statusEl.classList.remove('err'); statusEl.textContent = 'Kulcs ellenőrzése…';
+  const problem = await verifyKey(key);
+  if (problem) { statusEl.classList.add('err'); statusEl.textContent = problem; return false; }
+  await invoke('set_api_key', { key });
+  input.value = ''; statusEl.textContent = 'Elmentve.';
+  return true;
+}
+
+/* ------------------------------------------------------------------ engine */
+async function startEngine() {
+  $('#modelLabel').textContent = MODELS[state.model] || state.model;
+  try {
+    state.pid = await invoke('agent_start', { model: state.model });
+  } catch (e) {
+    if (e === 'no_api_key') return afterEnv();
+    if (e === 'env_not_ready') { showSetup(); return; }
+    toast('A motor nem indult el: ' + e, 8000);
+  }
+}
+
+function engineDown() {
+  setBusy(false);
+  activity('A motor leállt.', 'err', 'Újraindítás', startEngine);
+}
+
+function onEvent(ev) {
+  switch (ev.type) {
+    case 'ready':
+      send({ cmd: 'list' });
+      if (state.project) send({ cmd: 'open', project: state.project.path });
+      else if (localStorage.getItem(LS_LAST)) send({ cmd: 'open', project: localStorage.getItem(LS_LAST) });
+      break;
+    case 'projects': renderProjects(ev.items); break;
+    case 'opened': onOpened(ev); break;
+    case 'busy': setBusy(ev.busy); break;
+    case 'text_delta': streamText(ev.text); break;
+    case 'tool_start':
+      endBubble();
+      activity(ev.name === 'write_scene' ? 'Kód írása…' : 'Kód módosítása…');
+      break;
+    case 'render_start':
+      $('#renderLog').textContent = '';
+      working(ev.quality === 'low_quality' ? 'Előnézet renderelése' : 'Végső videó renderelése');
+      break;
+    case 'render_log': onRenderLog(ev.line); break;
+    case 'render_failed':
+      working(null);
+      activity('Hiba: ' + ev.error + ' – javítom.', 'warn');
+      break;
+    case 'render_done':
+      working(null);
+      activity(`v${ev.version} kész – ${fmtSec(ev.duration)} videó, ${fmtSec(ev.seconds)} alatt renderelve.`, 'ok');
+      addVersion(ev.version, ev.video);
+      break;
+    case 'export_done':
+      working(null);
+      state.exportPath = ev.video;
+      $('#exportName').textContent = 'Kész: ' + ev.video.split(/[\\/]/).pop();
+      $('#exportResult').hidden = false;
+      activity('A végső videó elkészült.', 'ok');
+      break;
+    case 'reverted':
+      activity(`Visszatértünk a v${ev.version} változathoz. A következő kérésed ebből indul.`, 'ok');
+      showVersion(ev.version, ev.video);
+      break;
+    case 'cancelled': working(null); endBubble(); activity('Leállítva.'); break;
+    case 'code': $('#code').textContent = ev.code || '(még nincs kód)'; break;
+    case 'error': onError(ev.message); break;
+    case 'turn_done': endBubble(); working(null); break;
+    case 'stderr': appendLog(ev.line); break;
+    case 'exited': if (ev.pid === state.pid) { state.pid = null; engineDown(); } break;
+  }
+}
+
+function onError(message) {
+  working(null); endBubble();
+  const m = String(message);
+  if (/authentication|401|invalid x-api-key/i.test(m)) activity('Az API-kulcs nem működik.', 'err', 'Beállítások', openSettings);
+  else if (/credit balance|billing/i.test(m)) activity('Elfogyott az API-egyenleg. Tölts fel a console.anthropic.com oldalon.', 'err');
+  else if (/overloaded|529|rate.?limit|429/i.test(m)) activity('Az API most túlterhelt. Próbáld újra egy perc múlva.', 'err');
+  else activity(m.split('\n')[0], 'err');
+  appendLog(m);
+}
+
+let animCount = 0;
+function onRenderLog(line) {
+  appendLog(line);
+  if (/Animation \d+ :/.test(line)) {
+    animCount++;
+    const t = $('#workingText');
+    t.textContent = `${t.dataset.base} (${animCount}. lépés)`;
+  }
+}
+function appendLog(line) {
+  const log = $('#renderLog');
+  log.textContent += line + '\n';
+  if (log.textContent.length > 80000) log.textContent = log.textContent.slice(-50000);
+}
+
+/* ------------------------------------------------------------------ projects */
+function renderProjects(items) {
+  const ul = $('#projects');
+  ul.innerHTML = '';
+  for (const p of items) {
+    const li = document.createElement('li');
+    li.innerHTML = `${esc(p.title)}<small>${p.versions.length ? p.versions.length + ' változat' : 'még üres'}</small>`;
+    li.title = p.title;
+    li.dataset.path = p.path;
+    li.classList.toggle('active', state.project?.path === p.path);
+    li.onclick = () => { if (state.busy) return toast('Várd meg, amíg elkészül, vagy nyomd meg a Leállítás gombot.'); send({ cmd: 'open', project: p.path }); };
+    ul.appendChild(li);
+  }
+}
+
+function onOpened(p) {
+  state.project = p;
+  localStorage.setItem(LS_LAST, p.path);
+  document.querySelectorAll('#projects li').forEach(li => li.classList.toggle('active', li.dataset.path === p.path));
+  $('#title').value = p.title;
+  $('#messages').innerHTML = '';
+  $('#exportResult').hidden = true;
+  $('#renderLog').textContent = '';
+  state.versions = [...p.versions];
+  renderHistory(p.history || []);
+  renderChips();
+  if (p.versions.length) showVersion(p.versions.at(-1), p.latest_video);
+  else showEmpty();
+  if (state.pendingFirst) { const t = state.pendingFirst; state.pendingFirst = null; submit(t); }
+}
+
+/** Rebuilds the chat from the saved conversation (text only; frames and code are not shown). */
+function renderHistory(messages) {
+  for (const m of messages) {
+    const blocks = typeof m.content === 'string' ? [{ type: 'text', text: m.content }] : m.content;
+    for (const b of blocks) {
+      if (m.role === 'user' && b.type === 'text') {
+        const text = b.text.replace(/^(\[App note:[\s\S]*?\]\s*)+/g, '').trim();
+        if (text) userMsg(text);
+      } else if (m.role === 'assistant' && b.type === 'text') {
+        const el = document.createElement('div');
+        el.className = 'msg assistant';
+        el.innerHTML = marked.parse(b.text);
+        $('#messages').appendChild(el);
+      } else if (b.type === 'tool_result' && !b.is_error) {
+        const first = Array.isArray(b.content) ? b.content[0]?.text : b.content;
+        const v = /Render OK \(version (\d+)/.exec(first || '');
+        if (v) activity(`v${v[1]} kész.`, 'ok');
+      }
+    }
+  }
+  scrollChat();
+}
+
+/* ------------------------------------------------------------------ chat */
+function userMsg(text) {
+  $('#messages .chat-hint')?.remove();
+  const el = document.createElement('div');
+  el.className = 'msg user';
+  el.textContent = text;
+  $('#messages').appendChild(el);
+  scrollChat();
+}
+
+function streamText(text) {
+  if (!state.bubble) {
+    $('#messages .chat-hint')?.remove();
+    const el = document.createElement('div');
+    el.className = 'msg assistant';
+    $('#messages').appendChild(el);
+    state.bubble = { el, text: '' };
+  }
+  state.bubble.text += text;
+  cancelAnimationFrame(streamText.raf);
+  streamText.raf = requestAnimationFrame(() => {
+    if (state.bubble) { state.bubble.el.innerHTML = marked.parse(state.bubble.text); scrollChat(); }
+  });
+}
+function endBubble() {
+  if (state.bubble) state.bubble.el.innerHTML = marked.parse(state.bubble.text);
+  state.bubble = null;
+}
+
+function activity(text, kind = '', actionLabel, action) {
+  $('#messages .chat-hint')?.remove();
+  const el = document.createElement('div');
+  el.className = 'act ' + kind;
+  el.append(text);
+  if (actionLabel) { const b = document.createElement('button'); b.className = 'ghost'; b.textContent = actionLabel; b.onclick = action; el.append(b); }
+  $('#messages').appendChild(el);
+  scrollChat();
+}
+
+function scrollChat() {
+  const m = $('#messages');
+  if (m.scrollHeight - m.scrollTop - m.clientHeight < 200) m.scrollTop = m.scrollHeight;
+}
+
+function setBusy(busy) {
+  state.busy = busy;
+  $('#btnStop').hidden = !busy;
+  $('#btnSend').hidden = busy;
+  $('#btnExport').disabled = busy;
+  if (!busy) working(null);
+}
+
+function working(text) {
+  $('#working').hidden = !text;
+  if (text) { animCount = 0; $('#workingText').dataset.base = text; $('#workingText').textContent = text; }
+}
+
+function submit(text) {
+  text = text.trim();
+  if (!text || state.busy) return;
+  if (!state.project) {                 // first message creates the project
+    state.pendingFirst = text;
+    send({ cmd: 'new', title: text.split('\n')[0].slice(0, 60) });
+    return;
+  }
+  userMsg(text);
+  $('#messages').lastChild.scrollIntoView({ block: 'end' });
+  send({ cmd: 'send', text });
+}
+
+/* ------------------------------------------------------------------ stage */
+function showEmpty() {
+  $('#video').hidden = true; $('#video').removeAttribute('src');
+  $('#empty').hidden = false;
+  $('#versions').hidden = true; $('#exportBar').hidden = true;
+  $('#drawers').hidden = !state.project;
+  $('#code').textContent = '';
+  if (!$('#messages').children.length) {
+    $('#messages').innerHTML = '<p class="chat-hint">Írd le lent, mit szeretnél látni. Minden kérés után elkészül egy gyors előnézet, amit aztán finomíthatunk.</p>';
+  }
+}
+
+function addVersion(n, path) {
+  if (!state.versions.includes(n)) state.versions.push(n);
+  renderChips();
+  showVersion(n, path);
+}
+
+function showVersion(n, path) {
+  state.viewing = n;
+  const v = $('#video');
+  v.src = videoUrl(path || `${state.project.path}/renders/v${String(n).padStart(3, '0')}.mp4`);
+  v.hidden = false; $('#empty').hidden = true;
+  v.play().catch(() => {});
+  $('#versions').hidden = false; $('#exportBar').hidden = false; $('#drawers').hidden = false;
+  renderChips();
+  if ($('#codeDrawer').open) send({ cmd: 'code', version: n });
+}
+
+function renderChips() {
+  const box = $('#chips');
+  box.innerHTML = '';
+  for (const n of state.versions) {
+    const b = document.createElement('button');
+    b.textContent = 'v' + n;
+    b.classList.toggle('current', n === state.viewing);
+    b.onclick = () => showVersion(n);
+    box.appendChild(b);
+  }
+  box.lastChild?.scrollIntoView({ inline: 'end', block: 'nearest' });
+  $('#btnRevert').hidden = !state.versions.length || state.viewing === state.versions.at(-1);
+}
+
+/* ------------------------------------------------------------------ settings */
+async function openSettings() {
+  $('#modelSelect').value = state.model;
+  $('#settingsStatus').textContent = '';
+  state.env = await invoke('env_status');
+  $('#projectsDir').textContent = state.env.projects_dir;
+  $('#envDir').textContent = state.env.env_dir;
+  $('#settings').showModal();
+}
+
+/* ------------------------------------------------------------------ wiring */
+$('#btnInstall').onclick = () => runInstall(true);
+$('#btnSaveKey').onclick = async () => { if (await saveKey($('#keyInput'), $('#keyStatus'))) afterEnv(); };
+$('#keyInput').onkeydown = e => { if (e.key === 'Enter') $('#btnSaveKey').click(); };
+document.addEventListener('click', e => { const a = e.target.closest('[data-link]'); if (a) { e.preventDefault(); openLink(a.dataset.link); } });
+
+$('#btnNew').onclick = () => {
+  if (state.busy) return toast('Várd meg, amíg elkészül, vagy nyomd meg a Leállítás gombot.');
+  state.project = null;
+  localStorage.removeItem(LS_LAST);
+  $('#title').value = ''; $('#messages').innerHTML = ''; state.versions = [];
+  document.querySelectorAll('#projects li').forEach(li => li.classList.remove('active'));
+  showEmpty();
+  $('#input').focus();
+};
+$('#examples').append(...EXAMPLES.map(t => { const b = document.createElement('button'); b.textContent = t; b.onclick = () => { $('#input').value = t; $('#input').focus(); }; return b; }));
+
+$('#composer').onsubmit = e => { e.preventDefault(); const t = $('#input').value; if (t.trim() && !state.busy) { $('#input').value = ''; submit(t); } };
+$('#input').onkeydown = e => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); $('#composer').requestSubmit(); } };
+$('#btnStop').onclick = () => send({ cmd: 'cancel' });
+
+$('#title').onchange = () => { if (state.project && $('#title').value.trim()) send({ cmd: 'rename', title: $('#title').value.trim() }); };
+$('#btnRevert').onclick = () => { if (!state.busy && state.viewing) send({ cmd: 'revert', version: state.viewing }); };
+$('#codeDrawer').ontoggle = () => { if ($('#codeDrawer').open && state.project) send({ cmd: 'code', version: state.viewing }); };
+
+$('#btnExport').onclick = () => { $('#exportResult').hidden = true; send({ cmd: 'export', quality: $('#quality').value }); };
+$('#btnSaveAs').onclick = async () => {
+  const { save } = await import('@tauri-apps/plugin-dialog');
+  const name = (state.project?.title || 'animacio').replace(/[\\/:*?"<>|]+/g, '').slice(0, 60) + '.mp4';
+  const dst = await save({ defaultPath: name, filters: [{ name: 'MP4 videó', extensions: ['mp4'] }] });
+  if (dst) { await invoke('copy_file', { src: state.exportPath, dst }); toast('Elmentve: ' + dst); }
+};
+$('#btnReveal').onclick = async () => { const { revealItemInDir } = await import('@tauri-apps/plugin-opener'); revealItemInDir(state.exportPath); };
+
+$('#btnSettings').onclick = openSettings;
+$('#btnOpenProjects').onclick = async () => { const { revealItemInDir } = await import('@tauri-apps/plugin-opener'); revealItemInDir(state.env.projects_dir).catch(() => toast('A mappa még nem létezik – az első animációval jön létre.')); };
+$('#btnSettingsSave').onclick = async e => {
+  e.preventDefault();
+  if ($('#keyInput2').value.trim()) {
+    if (!(await saveKey($('#keyInput2'), $('#settingsStatus')))) return;
+    await startEngine();          // restart with the new key
+  }
+  const model = $('#modelSelect').value;
+  if (model !== state.model) {
+    state.model = model; localStorage.setItem(LS_MODEL, model);
+    $('#modelLabel').textContent = MODELS[model] || model;
+    send({ cmd: 'set_model', model });
+  }
+  $('#settings').close();
+};
+$('#btnRepair').onclick = async () => {
+  if (!confirm('Újratelepíted a Python- és LaTeX-környezetet? Ez néhány percig tart. A projektjeid megmaradnak.')) return;
+  $('#settings').close();
+  state.pid = null; await invoke('agent_stop');
+  showSetup(); document.querySelectorAll('.steps li').forEach(li => (li.className = ''));
+  runInstall(true);
+};
+$('#btnRemoveEnv').onclick = async () => {
+  if (!confirm('Törlöd a Python- és LaTeX-környezetet (kb. 600 MB)? A projektjeid megmaradnak; a következő indításkor újra le kell tölteni.')) return;
+  state.pid = null;
+  try { await invoke('env_remove'); toast('A környezet törölve.'); $('#settings').close(); showSetup(); document.querySelectorAll('.steps li').forEach(li => (li.className = '')); $('#btnInstall').disabled = false; }
+  catch (err) { $('#settingsStatus').textContent = String(err); }
+};
+
+const fmtSec = s => (s == null ? '?' : (Math.round(s * 10) / 10).toString().replace('.', ',') + ' mp');
+
+boot();

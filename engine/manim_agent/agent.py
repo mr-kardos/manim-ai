@@ -1,0 +1,292 @@
+"""The agent: talks to Claude, applies code changes, renders, and feeds results back.
+
+UI-agnostic: everything the user should see is reported through `emit(event)`
+with plain dicts, so the CLI and the Tauri bridge both just forward events.
+"""
+from __future__ import annotations
+
+import copy
+import shutil
+import threading
+from importlib import resources
+from typing import Any, Callable
+
+from . import config as cfg
+from .project import Project, strip_images
+from .renderer import render, sample_frames
+from .sandbox import check_code
+
+Emit = Callable[[dict[str, Any]], None]
+
+SYSTEM_PROMPT = resources.files("manim_agent").joinpath("prompts/system_prompt.md").read_text(encoding="utf-8")
+
+TOOLS = [
+    {
+        "name": "write_scene",
+        "description": (
+            "Replace the whole scene file with new code, then render a low-quality preview. "
+            "Returns the render error, or still frames from the finished video for you to inspect. "
+            "Use for the first version or a full rewrite."
+        ),
+        "input_schema": {
+            "type": "object",
+            "properties": {"code": {"type": "string", "description": "Complete Python source defining MainScene."}},
+            "required": ["code"],
+        },
+    },
+    {
+        "name": "edit_scene",
+        "description": (
+            "Apply exact find-and-replace edits to the current scene file, then render a preview. "
+            "Each old_str must appear exactly once in the current code. Edits apply in order. "
+            "Prefer this over write_scene for changes, so unchanged parts stay identical."
+        ),
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "edits": {
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "properties": {"old_str": {"type": "string"}, "new_str": {"type": "string"}},
+                        "required": ["old_str", "new_str"],
+                    },
+                    "minItems": 1,
+                }
+            },
+            "required": ["edits"],
+        },
+    },
+]
+
+
+class ToolError(Exception):
+    """A tool call that failed before rendering (bad edit, unsafe code)."""
+
+
+class Cancelled(Exception):
+    """The user pressed Stop."""
+
+
+class Agent:
+    def __init__(self, project: Project, emit: Emit, client=None, model: str = cfg.MODEL):
+        if client is None:
+            import anthropic
+            client = anthropic.Anthropic()
+        self.client = client
+        self.model = model
+        self.project = project
+        self.emit = emit
+        self.messages: list[dict] = project.load_history()
+        self._notes: list[str] = []
+        self._cancel = threading.Event()
+        self._proc = None
+
+    # ------------------------------------------------------------------ public
+    def send(self, user_text: str) -> None:
+        """Handle one user message: run the model/tool loop until the model replies in text."""
+        text = user_text
+        if self._notes:
+            text = "\n\n".join(f"[App note: {n}]" for n in self._notes) + "\n\n" + user_text
+            self._notes.clear()
+        self.messages.append({"role": "user", "content": [{"type": "text", "text": text}]})
+
+        failures = 0
+        self._cancel.clear()
+        try:
+            for step in range(cfg.MAX_STEPS_PER_TURN):
+                self._check_cancel()
+                force_text = failures >= cfg.MAX_CONSECUTIVE_FAILURES or step == cfg.MAX_STEPS_PER_TURN - 1
+                msg = self._call_model(force_text)
+                content = _serialize(msg.content) or [{"type": "text", "text": "(no reply)"}]
+                self.messages.append({"role": "assistant", "content": content})
+
+                tool_uses = [b for b in content if b["type"] == "tool_use"]
+                if not tool_uses:
+                    break
+
+                results = []
+                for tu in tool_uses:
+                    if msg.stop_reason == "max_tokens" and tu is tool_uses[-1]:
+                        results.append(_error_result(tu["id"], "Your output was cut off by the token limit. "
+                                       "Use edit_scene with smaller edits, or write a shorter scene."))
+                        failures += 1
+                        continue
+                    ok, result = self._run_tool(tu, failures)
+                    failures = 0 if ok else failures + 1
+                    results.append(result)
+                self.messages.append({"role": "user", "content": results})
+        except Cancelled:
+            self._repair_history()
+            self._notes.append("The user pressed Stop and interrupted your previous turn.")
+            self.emit({"type": "cancelled"})
+        except Exception as e:  # network/API errors: keep the conversation consistent
+            self._repair_history()
+            self.emit({"type": "error", "message": f"{type(e).__name__}: {e}"})
+        finally:
+            self.project.save_history(self.messages)
+            self.emit({"type": "turn_done"})
+
+    def cancel(self) -> None:
+        """Stop the current turn: interrupts the model stream and kills a running render."""
+        self._cancel.set()
+        proc = self._proc
+        if proc is not None and proc.poll() is None:
+            proc.kill()
+
+    def _check_cancel(self) -> None:
+        if self._cancel.is_set():
+            raise Cancelled()
+
+    def revert(self, version: int) -> None:
+        self.project.restore_version(version)
+        self._notes.append(f"The user reverted the scene to version {version}. The current code is now:\n"
+                           f"```python\n{self.project.read_code()}\n```")
+        self.emit({"type": "reverted", "version": version,
+                   "video": str(self.project.version_video(version))})
+
+    def note_code_changed_by_user(self) -> None:
+        """Call when the user edited scene.py by hand (e.g. in the app's code editor)."""
+        self._notes.append("The user edited the code by hand. The current code is now:\n"
+                           f"```python\n{self.project.read_code()}\n```")
+
+    def export(self, quality: str = "high_quality") -> None:
+        """Final render of the current code; does not involve the model."""
+        quality = cfg.QUALITY_ALIASES.get(quality, quality)
+        self.emit({"type": "render_start", "quality": quality})
+        name = self.project.export_path(quality)
+        self._cancel.clear()
+        res = render(self.project.scene_file, self.project.media_dir, quality=quality,
+                     timeout=cfg.FINAL_TIMEOUT_S, output_name=name,
+                     on_log=lambda l: self.emit({"type": "render_log", "line": l}),
+                     on_start=lambda p: setattr(self, "_proc", p))
+        self._proc = None
+        if self._cancel.is_set():
+            self.emit({"type": "cancelled"})
+            return
+        if res.ok and res.video:
+            dest = self.project.root / "exports" / res.video.name
+            shutil.copy2(res.video, dest)
+            self.emit({"type": "export_done", "video": str(dest), "seconds": round(res.seconds, 1)})
+        else:
+            self.emit({"type": "error", "message": "Final render failed:\n" + res.error_report(30)})
+
+    # --------------------------------------------------------------- internals
+    def _call_model(self, force_text: bool):
+        kwargs = dict(
+            model=self.model,
+            max_tokens=cfg.MAX_TOKENS,
+            system=[{"type": "text", "text": SYSTEM_PROMPT, "cache_control": {"type": "ephemeral"}}],
+            tools=TOOLS,
+            messages=self._prepared_messages(),
+        )
+        if force_text:
+            kwargs["tool_choice"] = {"type": "none"}
+        with self.client.messages.stream(**kwargs) as stream:
+            for event in stream:
+                if self._cancel.is_set():
+                    break
+                if event.type == "content_block_start" and event.content_block.type == "tool_use":
+                    self.emit({"type": "tool_start", "name": event.content_block.name})
+                elif event.type == "content_block_delta" and event.delta.type == "text_delta":
+                    self.emit({"type": "text_delta", "text": event.delta.text})
+            if self._cancel.is_set():
+                raise Cancelled()
+            return stream.get_final_message()
+
+    def _prepared_messages(self) -> list[dict]:
+        """Keep images only in the latest message (cost), and mark a cache breakpoint at the end."""
+        msgs = strip_images(self.messages[:-1]) + [copy.deepcopy(self.messages[-1])]
+        last = msgs[-1]["content"]
+        if isinstance(last, list) and last:
+            last[-1] = {**last[-1], "cache_control": {"type": "ephemeral"}}
+        return msgs
+
+    def _run_tool(self, tu: dict, failures: int) -> tuple[bool, dict]:
+        name, args = tu["name"], tu["input"]
+        try:
+            if name == "write_scene":
+                code = args["code"]
+            elif name == "edit_scene":
+                code = _apply_edits(self.project.read_code(), args["edits"])
+            else:
+                raise ToolError(f"Unknown tool {name}")
+            check = check_code(code)
+            if not check.ok:
+                raise ToolError("The code was rejected by the safety check and NOT saved:\n" + check.message())
+        except ToolError as e:
+            self.emit({"type": "render_failed", "error": str(e).splitlines()[0]})
+            return False, _error_result(tu["id"], str(e) + self._budget_note(failures + 1))
+        except (KeyError, TypeError) as e:
+            return False, _error_result(tu["id"], f"Malformed tool input: {e}")
+
+        self.project.write_code(code)
+        self.emit({"type": "render_start", "quality": cfg.PREVIEW_QUALITY})
+        res = render(self.project.scene_file, self.project.media_dir,
+                     on_log=lambda l: self.emit({"type": "render_log", "line": l}),
+                     on_start=lambda p: setattr(self, "_proc", p))
+        self._proc = None
+        self._check_cancel()
+
+        if not res.ok:
+            short = (res.error or "").strip().splitlines()[-1:] or ["unknown error"]
+            self.emit({"type": "render_failed", "error": short[0]})
+            return False, _error_result(tu["id"], "Render FAILED. The code was saved, so you can fix it with "
+                                        "edit_scene.\n\n" + res.error_report() + self._budget_note(failures + 1))
+
+        version = self.project.save_version(res.video)
+        frames, duration = sample_frames(res.video)
+        self.emit({"type": "render_done", "version": version, "seconds": round(res.seconds, 1),
+                   "duration": round(duration, 1), "video": str(self.project.version_video(version))})
+
+        blocks: list[dict] = [{"type": "text", "text":
+            f"Render OK (version {version}, video length {duration:.1f} s). The user can see this preview now. "
+            f"Below are frames at {', '.join(f'{f.time_s:.1f}s' for f in frames)}. Inspect them for layout or "
+            "math problems; fix anything wrong before replying, otherwise give the user a short summary."}]
+        for f in frames:
+            blocks.append({"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": f.png_b64}})
+        return True, {"type": "tool_result", "tool_use_id": tu["id"], "content": blocks}
+
+    @staticmethod
+    def _budget_note(attempt: int) -> str:
+        left = cfg.MAX_CONSECUTIVE_FAILURES - attempt
+        if left <= 0:
+            return ("\n\nRetry budget used up. Do not call tools again; explain the problem to the user "
+                    "in plain language and suggest how to proceed.")
+        return f"\n\n(Failed attempt {attempt}; {left} automatic retries left.)"
+
+    def _repair_history(self) -> None:
+        """After an API error, make sure no tool_use is left without a tool_result."""
+        if self.messages and self.messages[-1]["role"] == "assistant":
+            pending = [b for b in self.messages[-1]["content"] if b.get("type") == "tool_use"]
+            if pending:
+                self.messages.append({"role": "user", "content": [
+                    _error_result(b["id"], "Interrupted by an error.") for b in pending]})
+
+
+def _apply_edits(original: str, edits: list[dict]) -> str:
+    code = original
+    for i, e in enumerate(edits, 1):
+        old, new = e["old_str"], e["new_str"]
+        count = code.count(old)
+        if count != 1:
+            problem = "was not found" if count == 0 else f"appears {count} times"
+            raise ToolError(f"Edit {i}: old_str {problem}; no edits were applied. Current code:\n"
+                            f"```python\n{original}\n```")
+        code = code.replace(old, new, 1)
+    return code
+
+
+def _error_result(tool_use_id: str, text: str) -> dict:
+    return {"type": "tool_result", "tool_use_id": tool_use_id, "is_error": True,
+            "content": [{"type": "text", "text": text}]}
+
+
+def _serialize(blocks) -> list[dict]:
+    out = []
+    for b in blocks:
+        if b.type == "text" and b.text:
+            out.append({"type": "text", "text": b.text})
+        elif b.type == "tool_use":
+            out.append({"type": "tool_use", "id": b.id, "name": b.name, "input": b.input})
+    return out

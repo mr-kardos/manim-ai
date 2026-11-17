@@ -1,0 +1,148 @@
+<!doctype html>
+<html lang="hu">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Manim AI</title>
+</head>
+<body>
+  <!-- First run: install the environment, then ask for the API key -->
+  <section id="setup" class="setup" hidden>
+    <div class="setup-card">
+      <h1 class="serif">Manim AI</h1>
+      <div id="setupInstall">
+        <p class="lead" id="setupLead">Az első indításkor letöltöm, ami az animációkhoz kell: Python, Manim és LaTeX. Kb. 600&nbsp;MB, néhány perc, és csak egyszer kell.</p>
+        <ol class="steps" id="steps">
+          <li data-step="python"><span class="dot"></span><div><b>Python</b><small>saját példány, nem zavarja a gépen lévőket</small></div></li>
+          <li data-step="packages"><span class="dot"></span><div><b>Manim</b><small>az animációs motor</small></div></li>
+          <li data-step="tex"><span class="dot"></span><div><b>LaTeX</b><small>a képletekhez</small><div class="bar" hidden><i></i></div></div></li>
+          <li data-step="test"><span class="dot"></span><div><b>Próba-animáció</b><small>ellenőrzöm, hogy minden működik</small></div></li>
+        </ol>
+        <p class="status" id="setupStatus"></p>
+        <div class="row">
+          <button class="primary" id="btnInstall">Telepítés indítása</button>
+        </div>
+        <details class="log"><summary>Részletek</summary><pre id="setupLog"></pre></details>
+      </div>
+      <div id="setupKey" hidden>
+        <p class="lead">Utolsó lépés: az Anthropic API-kulcsod. A gép jelszókezelőjében tárolom, máshová nem kerül.</p>
+        <label class="field">
+          <span>API-kulcs</span>
+          <input type="password" id="keyInput" placeholder="sk-ant-…" autocomplete="off" spellcheck="false" />
+        </label>
+        <p class="hint">Kulcsot a <a href="#" data-link="https://console.anthropic.com/settings/keys">console.anthropic.com</a> oldalon hozhatsz létre.</p>
+        <p class="status" id="keyStatus"></p>
+        <div class="row"><button class="primary" id="btnSaveKey">Kulcs mentése</button></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- Main window -->
+  <main id="app" class="app" hidden>
+    <nav class="rail">
+      <div class="rail-head">
+        <img class="logo" id="logo" alt="" />
+        <span class="serif brand">Manim AI</span>
+      </div>
+      <button class="new" id="btnNew">Új animáció</button>
+      <ul class="projects" id="projects"></ul>
+      <div class="rail-foot">
+        <div class="update" id="update" hidden></div>
+        <button class="ghost" id="btnSettings">Beállítások</button>
+        <span class="ver" id="ver"></span>
+      </div>
+    </nav>
+
+    <section class="stage">
+      <header class="stage-head">
+        <input class="title serif" id="title" spellcheck="false" placeholder="Névtelen animáció" />
+      </header>
+
+      <div class="screen" id="screen">
+        <video id="video" controls playsinline hidden></video>
+        <div class="empty" id="empty">
+          <h2 class="serif">Mit animáljunk?</h2>
+          <p>Írd le a témát, adj utasításokat, vagy illessz be egy teljes forgatókönyvet a jobb oldali mezőbe.</p>
+          <div class="examples" id="examples"></div>
+        </div>
+        <div class="working" id="working" hidden><span class="spinner"></span><span id="workingText">Renderelés…</span></div>
+      </div>
+
+      <div class="versions" id="versions" hidden>
+        <span class="label">Változatok</span>
+        <div class="chips" id="chips"></div>
+        <button class="ghost small" id="btnRevert" hidden>Visszatérés ehhez</button>
+      </div>
+
+      <div class="export" id="exportBar" hidden>
+        <select id="quality">
+          <option value="h">Full HD · 1080p, 60 fps</option>
+          <option value="m">Gyorsabb · 720p, 30 fps</option>
+          <option value="k">4K · 2160p, 60 fps</option>
+        </select>
+        <button class="primary" id="btnExport">Végső videó készítése</button>
+        <span class="export-result" id="exportResult" hidden>
+          <span id="exportName"></span>
+          <button class="ghost small" id="btnSaveAs">Mentés másként…</button>
+          <button class="ghost small" id="btnReveal">Megjelenítés mappában</button>
+        </span>
+      </div>
+
+      <div class="drawers" id="drawers" hidden>
+        <details id="codeDrawer"><summary>Kód</summary><pre id="code"></pre></details>
+        <details><summary>Renderelési napló</summary><pre id="renderLog"></pre></details>
+      </div>
+    </section>
+
+    <aside class="chat">
+      <div class="messages" id="messages"></div>
+      <form class="composer" id="composer">
+        <textarea id="input" rows="3" placeholder="Írd le, mit szeretnél látni…"></textarea>
+        <div class="composer-row">
+          <span class="model" id="modelLabel"></span>
+          <button type="button" class="stop" id="btnStop" hidden>Leállítás</button>
+          <button type="submit" class="primary" id="btnSend">Küldés</button>
+        </div>
+      </form>
+    </aside>
+  </main>
+
+  <!-- Settings -->
+  <dialog id="settings">
+    <form method="dialog" class="settings">
+      <h2 class="serif">Beállítások</h2>
+      <label class="field">
+        <span>Modell</span>
+        <select id="modelSelect">
+          <option value="claude-sonnet-5-5">Claude Sonnet 5.5 – gyors, a legtöbb animációhoz elég</option>
+          <option value="claude-opus-5-5">Claude Opus 5.5 – bonyolult animációkhoz, lassabb és drágább</option>
+        </select>
+      </label>
+      <label class="field">
+        <span>API-kulcs</span>
+        <input type="password" id="keyInput2" placeholder="Új kulcs megadása (a mostani megmarad, ha üresen hagyod)" autocomplete="off" spellcheck="false" />
+      </label>
+      <p class="status" id="settingsStatus"></p>
+      <div class="field">
+        <span>Projektek mappája</span>
+        <div class="row"><code id="projectsDir"></code><button type="button" class="ghost small" id="btnOpenProjects">Megnyitás</button></div>
+      </div>
+      <div class="field">
+        <span>Python- és LaTeX-környezet</span>
+        <div class="row"><code id="envDir"></code></div>
+        <div class="row">
+          <button type="button" class="ghost small" id="btnRepair">Újratelepítés</button>
+          <button type="button" class="ghost small danger" id="btnRemoveEnv">Környezet törlése</button>
+        </div>
+      </div>
+      <div class="row end">
+        <button value="cancel" class="ghost">Mégse</button>
+        <button value="save" class="primary" id="btnSettingsSave">Mentés</button>
+      </div>
+    </form>
+  </dialog>
+
+  <div class="toast" id="toast" hidden></div>
+  <script type="module" src="/src/main.js"></script>
+</body>
+</html>

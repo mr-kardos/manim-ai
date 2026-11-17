@@ -1,0 +1,21 @@
+{
+  "name": "manim-ai",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "scripts": {
+    "dev": "node scripts/fetch-uv.mjs && vite",
+    "build": "node scripts/fetch-uv.mjs && vite build",
+    "tauri": "tauri"
+  },
+  "dependencies": {
+    "@tauri-apps/api": "2.11.1",
+    "@tauri-apps/plugin-dialog": "2.7.3",
+    "@tauri-apps/plugin-opener": "2.5.5",
+    "marked": "14.1.4"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "2.11.5",
+    "vite": "7.3.6"
+  }
+}
