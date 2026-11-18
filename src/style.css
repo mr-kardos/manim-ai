@@ -91,14 +91,21 @@ input:focus, select:focus, textarea:focus { outline: none; border-color: var(--b
 .update button { margin-top: 6px; width: 100%; }
 
 .stage { display: flex; flex-direction: column; min-width: 0; min-height: 0; padding: 18px 24px 16px; overflow: auto; }
-.stage-head { margin-bottom: 12px; }
-.title { width: 100%; font-size: 26px; background: transparent; border: 1px solid transparent; padding: 2px 6px; margin-left: -7px; }
+.stage-head { margin-bottom: 12px; display: flex; align-items: baseline; gap: 12px; }
+.meta { color: var(--muted); font-size: 13px; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.title { flex: 1; min-width: 0; width: 100%; font-size: 26px; background: transparent; border: 1px solid transparent; padding: 2px 6px; margin-left: -7px; }
 .title:hover { border-color: var(--line); }
-.screen { position: relative; aspect-ratio: 16 / 9; width: 100%; max-height: 62vh; background: #000; border-radius: var(--radius); overflow: hidden; display: grid; place-items: center; flex: none; }
-.screen video { width: 100%; height: 100%; background: #000; }
+.screen { position: relative; --ar: 16 / 9; aspect-ratio: var(--ar); width: min(100%, calc(62vh * (var(--ar)))); margin: 0 auto; background: #000; border-radius: var(--radius); overflow: hidden; display: grid; place-items: center; flex: none; }
+.screen video { width: 100%; height: 100%; background: #000; object-fit: contain; }
 .empty { text-align: center; padding: 24px; max-width: 640px; }
 .empty h2 { font-size: 40px; margin: 0 0 6px; }
 .empty p { color: var(--muted); margin: 0 auto 20px; max-width: 52ch; }
+.aspects { display: flex; justify-content: center; gap: 8px; margin: 0 0 18px; flex-wrap: wrap; }
+.aspects button { display: grid; justify-items: center; gap: 2px; min-width: 104px; padding: 10px 10px 8px; background: transparent; border-color: #3a4252; color: var(--muted); }
+.aspects button i { display: block; width: var(--w); height: var(--h); border: 1.5px solid currentColor; border-radius: 3px; margin-bottom: 6px; }
+.aspects button small { font-size: 11px; opacity: .8; }
+.aspects button.on { border-color: var(--blue); color: var(--text); }
+.aspects button.on i { border-color: var(--blue); background: rgba(88, 196, 221, .15); }
 .examples { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; }
 .examples button { background: transparent; border-color: #3a4252; color: var(--text); border-radius: 18px; font-size: 13px; }
 .examples button:hover { border-color: var(--blue); }
@@ -137,6 +144,8 @@ input:focus, select:focus, textarea:focus { outline: none; border-color: var(--b
 .act.err { color: var(--red); } .act.err::before { background: var(--red); }
 .act button { padding: 0 8px; font-size: 12px; }
 .act.live { color: var(--text); }
+.act.cost { font-size: 12px; opacity: .85; }
+.act.cost::before { background: transparent; border: 1px solid var(--muted); }
 .act.live::before { background: var(--blue); animation: pulse 1.4s ease-in-out infinite; }
 .act .clock { margin-left: auto; color: var(--muted); font-variant-numeric: tabular-nums; padding-left: 10px; }
 @keyframes pulse { 50% { opacity: .25; } }
@@ -152,6 +161,13 @@ dialog { background: var(--panel); color: var(--text); border: 1px solid var(--l
 dialog::backdrop { background: rgba(8, 10, 14, .6); }
 .settings { padding: 22px 24px; }
 .settings h2 { margin: 0 0 4px; font-size: 26px; }
+.settings h3 { margin: 24px 0 2px; font-size: 20px; font-weight: 400; }
+.settings textarea { width: 100%; resize: vertical; }
+.swatches { display: flex; flex-wrap: wrap; gap: 10px 16px; align-items: center; }
+.swatches label { display: flex; align-items: center; gap: 6px; font-size: 13px; }
+.swatches input[type=color] { width: 30px; height: 26px; padding: 0 2px; border-radius: 6px; cursor: pointer; }
+dialog { max-height: 90vh; }
+.settings { overflow: auto; }
 .settings select, .settings input { width: 100%; }
 .settings code { background: var(--bg); padding: 4px 8px; border-radius: 6px; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .toast { position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%); background: var(--raised); border: 1px solid var(--line); border-radius: 10px; padding: 10px 16px; max-width: 70ch; box-shadow: 0 8px 30px rgba(0, 0, 0, .35); z-index: 10; }

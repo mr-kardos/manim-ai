@@ -175,12 +175,72 @@ def install_hooks(p: Progress, config) -> None:
         pass
 
 
+def apply_canvas_and_style(config, aspect: str) -> None:
+    """Aspect ratio from the project, colours and font from the user's style settings."""
+    from pathlib import Path
+    from manim_agent import config as cfg
+
+    for k, v in cfg.canvas(aspect, config.pixel_height).items():
+        setattr(config, k, v)
+
+    style = cfg.load_style()
+    if style.get("background"):
+        config.background_color = style["background"]
+    try:
+        import manimpango
+        for f in sorted((Path(__file__).parent / "fonts").glob("*.ttf")):
+            manimpango.register_font(str(f))   # bundled TeX Gyre Bonum
+    except Exception:  # noqa: BLE001
+        pass
+    from manim import MarkupText, MathTex, Tex, Text, ManimColor
+    if style.get("text_color"):
+        for cls in (Text, MarkupText, MathTex, Tex):
+            cls.set_default(color=ManimColor(style["text_color"]))
+    if style.get("text_font"):
+        for cls in (Text, MarkupText):
+            cls.set_default(font=style["text_font"])
+    if style.get("math_font") == "bonum":
+        config.tex_template = bonum_template()
+    use_decimal_comma()
+
+
+# Formulas in TeX Gyre Bonum Math. Needs XeLaTeX (OpenType maths fonts), which also means
+# accented letters work directly inside \text{...}. Fonts are loaded by file name from TeX's own tree.
+BONUM_PREAMBLE = r"""
+\usepackage{amsmath}
+\usepackage{unicode-math}
+\setmainfont{texgyrebonum}[Extension=.otf, UprightFont=*-regular, BoldFont=*-bold,
+                            ItalicFont=*-italic, BoldItalicFont=*-bolditalic]
+\setmathfont{texgyrebonum-math.otf}
+"""
+
+
+def bonum_template():
+    from manim import TexTemplate
+    return TexTemplate(tex_compiler="xelatex", output_format=".xdv",
+                       documentclass=r"\documentclass[preview]{standalone}", preamble=BONUM_PREAMBLE)
+
+
+def use_decimal_comma() -> None:
+    """Hungarian convention for every automatic number (axis labels, DecimalNumber counters):
+    3,14 instead of 3.14, and no English thousands separator."""
+    try:
+        from manim import DecimalNumber
+        orig = DecimalNumber._get_num_string
+        def num_string(self, number):
+            return orig(self, number).replace(",", "").replace(".", ",")
+        DecimalNumber._get_num_string = num_string
+    except Exception:  # noqa: BLE001
+        pass
+
+
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("scene_file")
     ap.add_argument("--media-dir", required=True)
     ap.add_argument("--quality", default="low_quality")
     ap.add_argument("--output-name", default="MainScene")
+    ap.add_argument("--aspect", default="16:9")
     a = ap.parse_args()
 
     progress = Progress()
@@ -203,6 +263,7 @@ def main() -> None:
         if os.environ.get("MANIM_AGENT_TEX_DIR"):
             config.tex_dir = os.environ["MANIM_AGENT_TEX_DIR"]
 
+        apply_canvas_and_style(config, a.aspect)
         install_hooks(progress, config)
 
         with open(a.scene_file, encoding="utf-8") as f:

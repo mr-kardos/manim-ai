@@ -153,9 +153,9 @@ fn install(app: &AppHandle, full: bool) -> Result<(), String> {
     run(cmd, |l| report(app, "packages", "log", Some(l.into()), None))?;
     report(app, "packages", "done", None, None);
 
-    // 3. LaTeX
-    let tex_ok = info.tex_bin.as_ref().map(|b| Path::new(b).exists()).unwrap_or(false);
-    if full || !tex_ok {
+    // 3. LaTeX – runs on every install and update: it checks which files are missing first
+    // (about a second when none are), so new LaTeX packages added in an update arrive automatically.
+    {
         report(app, "tex", "running", Some("LaTeX telepítése…".into()), None);
         let mut cmd = paths::python_command(app, &python, None);
         cmd.args(["-m", "manim_agent.setup_tex", "--dest"]).arg(&env);

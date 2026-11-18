@@ -44,25 +44,47 @@ class Project:
         project.title = name.strip() or "Névtelen animáció"
         return project
 
-    # --- metadata ----------------------------------------------------------
+    # --- metadata (meta.json: title, aspect ratio, total API cost) ----------
+    def _meta(self) -> dict:
+        try:
+            return json.loads((self.root / "meta.json").read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return {}
+
+    def _set_meta(self, **changes) -> None:
+        (self.root / "meta.json").write_text(json.dumps({**self._meta(), **changes}, ensure_ascii=False),
+                                             encoding="utf-8")
+
     @property
     def title(self) -> str:
-        f = self.root / "meta.json"
-        if f.exists():
-            try:
-                return json.loads(f.read_text(encoding="utf-8")).get("title") or self.root.name
-            except ValueError:
-                pass
-        return self.root.name
+        return self._meta().get("title") or self.root.name
 
     @title.setter
     def title(self, value: str) -> None:
-        (self.root / "meta.json").write_text(json.dumps({"title": value}, ensure_ascii=False), encoding="utf-8")
+        self._set_meta(title=value)
+
+    @property
+    def aspect(self) -> str:
+        return self._meta().get("aspect") or "16:9"
+
+    @aspect.setter
+    def aspect(self, value: str) -> None:
+        self._set_meta(aspect=value if value in cfg.ASPECTS else "16:9")
+
+    @property
+    def cost(self) -> float:
+        return float(self._meta().get("cost_usd") or 0)
+
+    def add_cost(self, usd: float) -> float:
+        total = self.cost + usd
+        self._set_meta(cost_usd=round(total, 6))
+        return total
 
     def summary(self) -> dict:
         vs = self.versions()
         stamp = max((p.stat().st_mtime for p in self.root.iterdir()), default=0)
         return {"id": self.root.name, "title": self.title, "path": str(self.root), "versions": vs,
+                "aspect": self.aspect, "cost": round(self.cost, 4),
                 "latest_video": str(self.version_video(vs[-1])) if vs else None, "updated": stamp}
 
     @classmethod

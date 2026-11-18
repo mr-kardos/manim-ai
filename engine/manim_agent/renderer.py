@@ -56,11 +56,13 @@ def _child_env() -> dict[str, str]:
 
 def render(scene_file: Path, media_dir: Path, quality: str = cfg.PREVIEW_QUALITY,
            timeout: float | None = cfg.PREVIEW_TIMEOUT_S, output_name: str = "MainScene",
+           aspect: str = "16:9",
            on_log: LogFn | None = None,
            on_progress: Callable[[dict], None] | None = None,
            on_start: Callable[[subprocess.Popen], None] | None = None) -> RenderResult:
     cmd = [sys.executable, "-m", "manim_agent.render_child", str(scene_file),
-           "--media-dir", str(media_dir), "--quality", quality, "--output-name", output_name]
+           "--media-dir", str(media_dir), "--quality", quality, "--output-name", output_name,
+           "--aspect", aspect]
     start = time.monotonic()
     proc = subprocess.Popen(
         # stdin=DEVNULL is essential on Windows: inheriting the engine's stdin pipe (which the

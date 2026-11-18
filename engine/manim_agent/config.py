@@ -28,3 +28,74 @@ QUALITY_ALIASES = {
     "l": "low_quality", "m": "medium_quality", "h": "high_quality",
     "p": "production_quality", "k": "fourk_quality",
 }
+
+# --- API prices (USD per million tokens), from https://platform.claude.com/docs/en/about-claude/pricing
+# Update here if Anthropic changes them. Cache writes are the 5-minute kind the agent uses.
+PRICES = {
+    "claude-sonnet-5-5": {"input": 2.00, "output": 10.00, "cache_write": 2.50, "cache_read": 0.10},
+    "claude-opus-5-5": {"input": 4.00, "output": 20.00, "cache_write": 5.00, "cache_read": 0.20},
+}
+
+
+def cost_usd(model: str, usage) -> float | None:
+    """Exact cost of one API call from its `usage` block, or None for a model without known prices."""
+    p = PRICES.get(model)
+    if not p:
+        return None
+    get = lambda name: getattr(usage, name, None) or 0  # noqa: E731
+    return (get("input_tokens") * p["input"] + get("output_tokens") * p["output"]
+            + get("cache_creation_input_tokens") * p["cache_write"]
+            + get("cache_read_input_tokens") * p["cache_read"]) / 1_000_000
+
+
+# --- Canvas: the short side is always 8 Manim units and the quality's pixel height.
+ASPECTS = {
+    "16:9": (16, 9, "16:9 fekvő (YouTube, prezentáció)"),
+    "9:16": (9, 16, "9:16 álló (Shorts, Reels, TikTok)"),
+    "1:1": (1, 1, "1:1 négyzet (Instagram)"),
+    "4:3": (4, 3, "4:3 (régi kivetítők)"),
+}
+
+
+def canvas(aspect: str, short_px: int) -> dict:
+    w, h, _ = ASPECTS.get(aspect, ASPECTS["16:9"])
+    even = lambda x: int(round(x / 2)) * 2  # noqa: E731 - video encoders need even sizes
+    if w >= h:
+        return {"pixel_width": even(short_px * w / h), "pixel_height": even(short_px),
+                "frame_width": 8.0 * w / h, "frame_height": 8.0}
+    return {"pixel_width": even(short_px), "pixel_height": even(short_px * h / w),
+            "frame_width": 8.0, "frame_height": 8.0 * h / w}
+
+
+# --- Style chosen by the user in Settings (stored next to the projects folder)
+DEFAULT_STYLE = {
+    "text_font": "TeX Gyre Bonum",    # any installed font family; "" = Manim's default
+    "math_font": "bonum",             # "bonum" = XeLaTeX + TeX Gyre Bonum Math, "default" = Computer Modern
+    "background": "#000000",
+    "text_color": "#FFFFFF",
+    "palette": ["#58C4DD", "#F7D96F", "#FC6255"],   # main, secondary, highlight
+    "notation": "",                   # free text rules, e.g. "decimal comma", "vectors in bold"
+}
+
+
+def style_path() -> Path:
+    return PROJECTS_DIR.parent / "style.json"
+
+
+def load_style() -> dict:
+    import json
+    try:
+        stored = json.loads(style_path().read_text(encoding="utf-8"))
+        if "math_font" not in stored and not stored.get("text_font"):
+            stored.pop("text_font", None)   # saved before Bonum became the default: take the new default
+        return {**DEFAULT_STYLE, **stored}
+    except (OSError, ValueError):
+        return dict(DEFAULT_STYLE)
+
+
+def save_style(style: dict) -> dict:
+    import json
+    clean = {k: style.get(k, v) for k, v in DEFAULT_STYLE.items()}
+    style_path().parent.mkdir(parents=True, exist_ok=True)
+    style_path().write_text(json.dumps(clean, ensure_ascii=False, indent=1), encoding="utf-8")
+    return clean

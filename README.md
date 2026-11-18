@@ -17,6 +17,16 @@ system keychain.
   or spaces), `~/Library/ManimAI` on macOS. Settings → *Környezet törlése* removes it; the Windows
   uninstaller removes it too when "delete app data" is ticked.
 
+## Costs, aspect ratio, style
+
+- Every API call's exact cost is computed from the token usage the API reports and the prices in
+  `engine/manim_agent/config.py` (`PRICES`, from platform.claude.com/docs/en/about-claude/pricing).
+  Update that table if prices change. Each project's running total is in its `meta.json`.
+- The aspect ratio (16:9, 9:16, 1:1, 4:3) is chosen per project on the start screen and fixed for
+  that project. The short side is always 8 Manim units.
+- Style (text font, colours, notation rules) is global, set in Settings, stored in
+  `Documents/Manim AI/style.json`. The bundled TeX Gyre Bonum font is registered at render time.
+
 ## Development
 
 Requirements: Node 22, Rust (stable), and for the engine tests Python 3.12 + LaTeX.

@@ -25,6 +25,8 @@ PACKAGES = [
     "relsize", "setspace", "ragged2e", "mathastext", "microtype", "xkeyval", "everysel",
     "jknapltx", "wasy", "wasysym", "fundus-calligra", "prelim2e", "count1to", "multitoc",
     "cbfonts-fd", "mathtools", "siunitx",
+    # formulas in TeX Gyre Bonum Math (XeLaTeX + OpenType maths)
+    "xetex", "fontspec", "unicode-math", "tex-gyre", "tex-gyre-math",
 ]
 FALLBACK_REPO = "https://mirror.ctan.org/systems/texlive/tlnet"
 NO_WINDOW = {"creationflags": 0x08000000} if os.name == "nt" else {}
@@ -96,6 +98,8 @@ def find_tlmgr(root: Path) -> Path | None:
 REQUIRED_FILES = {
     "standalone.cls": "standalone", "preview.sty": "preview", "english.ldf": "babel-english",
     "dsfont.sty": "doublestroke", "amsmath.sty": "amsmath", "amssymb.sty": "amsfonts",
+    "fontspec.sty": "fontspec", "unicode-math.sty": "unicode-math",
+    "texgyrebonum-regular.otf": "tex-gyre", "texgyrebonum-math.otf": "tex-gyre-math",
 }
 
 
@@ -122,8 +126,9 @@ def missing_files(bin_dir: Path) -> list[str]:
         r = subprocess.run([str(kpse), f], stdin=subprocess.DEVNULL, capture_output=True, text=True, **NO_WINDOW)
         if not r.stdout.strip():
             missing.append(f)
-    if not (bin_dir / f"dvisvgm{exe}").exists():
-        missing.append("dvisvgm")
+    for prog in ("dvisvgm", "xelatex"):
+        if not (bin_dir / f"{prog}{exe}").exists():
+            missing.append(prog)
     return missing
 
 

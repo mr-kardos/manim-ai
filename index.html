@@ -56,6 +56,7 @@
     <section class="stage">
       <header class="stage-head">
         <input class="title serif" id="title" spellcheck="false" placeholder="Névtelen animáció" />
+        <span class="meta" id="projMeta" hidden></span>
       </header>
 
       <div class="screen" id="screen">
@@ -63,6 +64,12 @@
         <div class="empty" id="empty">
           <h2 class="serif">Mit animáljunk?</h2>
           <p>Írd le a témát, adj utasításokat, vagy illessz be egy teljes forgatókönyvet a jobb oldali mezőbe.</p>
+          <div class="aspects" id="aspects" role="radiogroup" aria-label="Képarány">
+            <button type="button" data-aspect="16:9"><i style="--w:32px;--h:18px"></i>16:9<small>YouTube, prezentáció</small></button>
+            <button type="button" data-aspect="9:16"><i style="--w:14px;--h:25px"></i>9:16<small>Shorts, Reels, TikTok</small></button>
+            <button type="button" data-aspect="1:1"><i style="--w:22px;--h:22px"></i>1:1<small>Instagram</small></button>
+            <button type="button" data-aspect="4:3"><i style="--w:28px;--h:21px"></i>4:3<small>régi kivetítő</small></button>
+          </div>
           <div class="examples" id="examples"></div>
         </div>
         <div class="working" id="working" hidden><span class="spinner"></span><span id="workingText">Renderelés…</span></div>
@@ -123,6 +130,39 @@
         <input type="password" id="keyInput2" placeholder="Új kulcs megadása (a mostani megmarad, ha üresen hagyod)" autocomplete="off" spellcheck="false" />
       </label>
       <p class="status" id="settingsStatus"></p>
+      <h3 class="serif">Stílus</h3>
+      <p class="hint">Minden animációra érvényes. A betűtípus és a színek automatikusan beállítódnak. A magyar matematikai jelölést (tizedesvessző, ]a; b[, tg, lg …) Claude mindig követi; ide a további saját szokásaidat írd.</p>
+      <label class="field">
+        <span>Szöveg betűtípusa</span>
+        <input id="styleFont" list="fontList" placeholder="Üresen: a Manim alapbetűje" spellcheck="false" />
+        <datalist id="fontList">
+          <option value="TeX Gyre Bonum">Bonum – a Matekos Doksi betűje (beépített)</option>
+          <option value="Segoe UI"></option><option value="Calibri"></option><option value="Arial"></option>
+          <option value="Georgia"></option><option value="Times New Roman"></option><option value="Cambria"></option>
+        </datalist>
+      </label>
+      <label class="field">
+        <span>Képletek betűtípusa</span>
+        <select id="styleMath">
+          <option value="bonum">TeX Gyre Bonum Math – illik a Bonum szöveghez (XeLaTeX)</option>
+          <option value="default">Computer Modern – a LaTeX klasszikus betűje</option>
+        </select>
+      </label>
+      <div class="field">
+        <span>Színek</span>
+        <div class="swatches">
+          <label><input type="color" id="styleBg" />Háttér</label>
+          <label><input type="color" id="styleText" />Szöveg</label>
+          <label><input type="color" id="stylePal0" />Fő objektumok</label>
+          <label><input type="color" id="stylePal1" />Másodlagos</label>
+          <label><input type="color" id="stylePal2" />Kiemelés</label>
+          <button type="button" class="ghost small" id="btnStyleReset">Alapértelmezett</button>
+        </div>
+      </div>
+      <label class="field">
+        <span>Jelölési szokások</span>
+        <textarea id="styleNotation" rows="3" placeholder="Pl.: a vektorokat nyíllal jelöld; a tételeket keretben mutasd"></textarea>
+      </label>
       <div class="field">
         <span>Projektek mappája</span>
         <div class="row"><code id="projectsDir"></code><button type="button" class="ghost small" id="btnOpenProjects">Megnyitás</button></div>

@@ -12,7 +12,7 @@ const $ = s => document.querySelector(s);
 const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 marked.use({ renderer: { html: t => esc(t.raw ?? t.text ?? '') } });   // never render raw HTML from the model
 
-const LS_MODEL = 'manimai.model', LS_LAST = 'manimai.lastProject';
+const LS_MODEL = 'manimai.model', LS_LAST = 'manimai.lastProject', LS_ASPECT = 'manimai.aspect';
 const MODELS = { 'claude-sonnet-5-5': 'Claude Sonnet 5.5', 'claude-opus-5-5': 'Claude Opus 5.5' };
 const EXAMPLES = [
   'A derivált mint az érintő meredeksége, egy mozgó ponttal az x² grafikonján',
@@ -30,6 +30,8 @@ const state = {
   bubble: null,           // assistant message being streamed: {el, text}
   pendingFirst: null,     // first message of a new project, sent once it is open
   exportPath: null,
+  newAspect: localStorage.getItem(LS_ASPECT) || '16:9',   // chosen on the empty screen for the next project
+  style: null,
   pid: null,             // engine process; events from an older one are ignored
   env: null,
 };
@@ -216,8 +218,14 @@ function onEvent(ev) {
       break;
     case 'cancelled': working(null); clearLive(); endBubble(); activity('Leállítva.'); break;
     case 'code': $('#code').textContent = ev.code || '(még nincs kód)'; break;
+    case 'usage': onUsage(ev); break;
+    case 'style': state.style = ev.style; fillStyle(ev.style); break;
     case 'error': onError(ev.message); break;
-    case 'turn_done': endBubble(); working(null); clearLive(); break;
+    case 'turn_done':
+      endBubble(); working(null); clearLive();
+      if (ev.turn_cost) activity(`Ez a kérés: ${fmtUsd(ev.turn_cost)}, a projekt eddig összesen: ${fmtUsd(ev.project_cost)}.`, 'cost');
+      if (state.project) { state.project.cost = ev.project_cost; showMeta(); }
+      break;
     case 'stderr': appendLog(ev.line); break;
     case 'exited': if (ev.pid === state.pid) { state.pid = null; engineDown(); } break;
   }
@@ -311,6 +319,7 @@ function onOpened(p) {
   localStorage.setItem(LS_LAST, p.path);
   document.querySelectorAll('#projects li').forEach(li => li.classList.toggle('active', li.dataset.path === p.path));
   $('#title').value = p.title;
+  showMeta();
   $('#messages').innerHTML = '';
   $('#exportResult').hidden = true;
   $('#renderLog').textContent = '';
@@ -407,7 +416,7 @@ function submit(text) {
   if (!text || state.busy) return;
   if (!state.project) {                 // first message creates the project
     state.pendingFirst = text;
-    send({ cmd: 'new', title: text.split('\n')[0].slice(0, 60) });
+    send({ cmd: 'new', title: text.split('\n')[0].slice(0, 60), aspect: state.newAspect });
     return;
   }
   userMsg(text);
@@ -420,6 +429,10 @@ function submit(text) {
 function showEmpty() {
   $('#video').hidden = true; $('#video').removeAttribute('src');
   $('#empty').hidden = false;
+  $('#aspects').hidden = !!state.project;
+  setScreenAspect('16:9');          // the start screen stays wide; videos take the project's shape
+  if (!state.project) showMeta();
+  document.querySelectorAll('#aspects button').forEach(b => b.classList.toggle('on', b.dataset.aspect === state.newAspect));
   $('#versions').hidden = true; $('#exportBar').hidden = true;
   $('#drawers').hidden = !state.project;
   $('#code').textContent = '';
@@ -439,6 +452,7 @@ function showVersion(n, path) {
   const v = $('#video');
   v.src = videoUrl(path || `${state.project.path}/renders/v${String(n).padStart(3, '0')}.mp4`);
   v.hidden = false; $('#empty').hidden = true;
+  setScreenAspect(state.project?.aspect);
   v.play().catch(() => {});
   $('#versions').hidden = false; $('#exportBar').hidden = false; $('#drawers').hidden = false;
   renderChips();
@@ -463,6 +477,7 @@ function renderChips() {
 async function openSettings() {
   $('#modelSelect').value = state.model;
   $('#settingsStatus').textContent = '';
+  send({ cmd: 'get_style' });
   state.env = await invoke('env_status');
   $('#projectsDir').textContent = state.env.projects_dir;
   $('#envDir').textContent = state.env.env_dir;
@@ -511,6 +526,7 @@ $('#btnSettingsSave').onclick = async e => {
     if (!(await saveKey($('#keyInput2'), $('#settingsStatus')))) return;
     await startEngine();          // restart with the new key
   }
+  send({ cmd: 'set_style', style: readStyle() });
   const model = $('#modelSelect').value;
   if (model !== state.model) {
     state.model = model; localStorage.setItem(LS_MODEL, model);
@@ -537,5 +553,67 @@ const fmtSec = s => (s == null ? '?' : (Math.round(s * 10) / 10).toString().repl
 const fmtClock = s => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
 const fmtDur = s => (s == null ? '?' : s < 60 ? fmtSec(s) : `${Math.floor(s / 60)} perc ${Math.round(s % 60)} mp`);
 const fmtKb = n => `${(n / 1024).toFixed(1).replace('.', ',')} kB`;
+
+/* ------------------------------------------------------------------ cost, aspect, style */
+const ASPECT_CSS = { '16:9': '16 / 9', '9:16': '9 / 16', '1:1': '1 / 1', '4:3': '4 / 3' };
+function setScreenAspect(aspect) { $('#screen').style.setProperty('--ar', ASPECT_CSS[aspect] || '16 / 9'); }
+
+function showMeta() {
+  const el = $('#projMeta');
+  if (!state.project) {
+    el.hidden = false;
+    el.textContent = `Új animáció, ${state.newAspect}`;
+    return;
+  }
+  el.hidden = false;
+  el.textContent = `${state.project.aspect || '16:9'}, eddig ${fmtUsd(state.project.cost || 0)}`;
+  el.title = 'Képarány és az eddigi API-költség';
+}
+
+/** One muted line per API call: what it cost and how many tokens went in and out. */
+function onUsage(u) {
+  if (u.cost == null) return activity(`API-hívás (${u.model}): ${fmtTok(u.input + u.cache_read + u.cache_write)} be, ${fmtTok(u.output)} ki – ennek a modellnek nem ismerem az árát.`, 'cost');
+  const inTok = u.input + u.cache_read + u.cache_write;
+  const el = document.createElement('div');
+  el.className = 'act cost';
+  el.textContent = `API-hívás: ${fmtUsd(u.cost)} (${fmtTok(inTok)} be, ebből ${fmtTok(u.cache_read)} gyorsítótárból; ${fmtTok(u.output)} ki)`;
+  // keep the live status line at the bottom
+  if (live) $('#messages').insertBefore(el, live.el); else $('#messages').appendChild(el);
+  if (state.project) { state.project.cost = u.project_cost; showMeta(); }
+  scrollChat();
+}
+
+function fillStyle(st) {
+  $('#styleFont').value = st.text_font || '';
+  $('#styleMath').value = st.math_font || 'bonum';
+  $('#styleBg').value = st.background || '#000000';
+  $('#styleText').value = st.text_color || '#ffffff';
+  [0, 1, 2].forEach(i => ($(`#stylePal${i}`).value = (st.palette || [])[i] || '#58c4dd'));
+  $('#styleNotation').value = st.notation || '';
+}
+function readStyle() {
+  return {
+    text_font: $('#styleFont').value.trim(),
+    math_font: $('#styleMath').value,
+    background: $('#styleBg').value, text_color: $('#styleText').value,
+    palette: [0, 1, 2].map(i => $(`#stylePal${i}`).value),
+    notation: $('#styleNotation').value.trim(),
+  };
+}
+$('#btnStyleReset').onclick = () => fillStyle({ text_font: 'TeX Gyre Bonum', math_font: 'bonum', background: '#000000', text_color: '#ffffff', palette: ['#58c4dd', '#f7d96f', '#fc6255'], notation: '' });
+
+$('#aspects').onclick = e => {
+  const b = e.target.closest('[data-aspect]');
+  if (!b) return;
+  state.newAspect = b.dataset.aspect;
+  localStorage.setItem(LS_ASPECT, state.newAspect);
+  showEmpty();
+};
+
+const fmtUsd = n => {
+  const v = Number(n || 0);
+  return (v < 0.01 ? v.toFixed(4) : v < 1 ? v.toFixed(3) : v.toFixed(2)).replace('.', ',') + ' $';
+};
+const fmtTok = n => (n >= 1000 ? (n / 1000).toFixed(1).replace('.', ',') + 'k' : String(n || 0));
 
 boot();

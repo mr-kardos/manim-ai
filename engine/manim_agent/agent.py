@@ -94,6 +94,7 @@ class Agent:
         self.messages.append({"role": "user", "content": [{"type": "text", "text": text}]})
 
         failures = 0
+        self.turn_cost = 0.0
         self._cancel.clear()
         try:
             for step in range(cfg.MAX_STEPS_PER_TURN):
@@ -127,7 +128,8 @@ class Agent:
             self.emit({"type": "error", "message": f"{type(e).__name__}: {e}"})
         finally:
             self.project.save_history(self.messages)
-            self.emit({"type": "turn_done"})
+            self.emit({"type": "turn_done", "turn_cost": round(self.turn_cost, 4),
+                       "project_cost": round(self.project.cost, 4)})
 
     def cancel(self) -> None:
         """Stop the current turn: interrupts the model stream and kills a running render."""
@@ -135,6 +137,49 @@ class Agent:
         proc = self._proc
         if proc is not None and proc.poll() is None:
             proc.kill()
+
+    def _account(self, msg) -> None:
+        """Exact cost of one API call, from the usage the API reports."""
+        u = msg.usage
+        cost = cfg.cost_usd(self.model, u)
+        if cost is not None:
+            self.turn_cost += cost
+            total = self.project.add_cost(cost)
+        else:
+            total = self.project.cost
+        self.emit({"type": "usage", "model": self.model, "cost": None if cost is None else round(cost, 5),
+                   "turn_cost": round(self.turn_cost, 4), "project_cost": round(total, 4),
+                   "input": u.input_tokens, "output": u.output_tokens,
+                   "cache_write": getattr(u, "cache_creation_input_tokens", 0) or 0,
+                   "cache_read": getattr(u, "cache_read_input_tokens", 0) or 0})
+
+    def _project_block(self) -> str:
+        """Per-project instructions: canvas size and the user's style. Kept outside the cached prompt."""
+        c = cfg.canvas(self.project.aspect, 1080)
+        fw, fh = c["frame_width"], c["frame_height"]
+        label = cfg.ASPECTS.get(self.project.aspect, cfg.ASPECTS["16:9"])[2]
+        lines = ["# This project", "",
+                 f"Canvas: {label}. The frame is {fw:.1f} units wide and {fh:.1f} units tall, centred at ORIGIN: "
+                 f"keep everything within x ∈ [{-fw/2 + 0.5:.1f}, {fw/2 - 0.5:.1f}], y ∈ [{-fh/2 + 0.4:.1f}, {fh/2 - 0.4:.1f}]."]
+        if fh > fw:
+            lines.append("This is a vertical video: stack content top to bottom, keep text short per line, "
+                         "and size titles to the narrow width (check `width` and scale down if needed).")
+        st = cfg.load_style()
+        pal = st.get("palette") or []
+        lines += ["", "Style chosen by the user (background, default text colour and text font are applied "
+                  "automatically; do not override them unless the user asks):",
+                  f"- Background {st.get('background')}, text colour {st.get('text_color')}"
+                  + (f", text font {st['text_font']}" if st.get("text_font") else "") + "."]
+        if st.get("math_font") == "bonum":
+            lines.append("- Formulas compile with XeLaTeX in TeX Gyre Bonum Math (applied automatically): "
+                         "accented letters work inside \\text{...}; do not load packages or change the TeX template.")
+        if pal:
+            names = ["main objects", "secondary objects", "highlights"]
+            lines.append("- Colour roles, used consistently: " + ", ".join(
+                f'{names[i] if i < len(names) else "extra"}: ManimColor("{c}")' for i, c in enumerate(pal)) + ".")
+        if st.get("notation", "").strip():
+            lines.append("- Notation rules (always follow): " + st["notation"].strip())
+        return "\n".join(lines)
 
     def _render_started(self, proc) -> None:
         self._proc = proc
@@ -167,7 +212,7 @@ class Agent:
         name = self.project.export_path(quality)
         self._cancel.clear()
         res = render(self.project.scene_file, self.project.media_dir, quality=quality,
-                     timeout=cfg.FINAL_TIMEOUT_S, output_name=name,
+                     timeout=cfg.FINAL_TIMEOUT_S, output_name=name, aspect=self.project.aspect,
                      on_log=lambda l: self.emit({"type": "render_log", "line": l}),
                      on_progress=lambda p: self.emit({"type": "render_progress", **p}),
                      on_start=lambda p: setattr(self, "_proc", p))
@@ -187,7 +232,8 @@ class Agent:
         kwargs = dict(
             model=self.model,
             max_tokens=cfg.MAX_TOKENS,
-            system=[{"type": "text", "text": SYSTEM_PROMPT, "cache_control": {"type": "ephemeral"}}],
+            system=[{"type": "text", "text": SYSTEM_PROMPT, "cache_control": {"type": "ephemeral"}},
+                    {"type": "text", "text": self._project_block()}],
             tools=TOOLS,
             messages=self._prepared_messages(),
         )
@@ -211,7 +257,9 @@ class Agent:
                         self.emit({"type": "tool_progress", "chars": chars})
             if self._cancel.is_set():
                 raise Cancelled()
-            return stream.get_final_message()
+            msg = stream.get_final_message()
+        self._account(msg)
+        return msg
 
     def _prepared_messages(self) -> list[dict]:
         """Keep images only in the latest message (cost), and mark a cache breakpoint at the end."""
@@ -241,7 +289,7 @@ class Agent:
 
         self.project.write_code(code)
         self.emit({"type": "render_start", "quality": cfg.PREVIEW_QUALITY})
-        res = render(self.project.scene_file, self.project.media_dir,
+        res = render(self.project.scene_file, self.project.media_dir, aspect=self.project.aspect,
                      on_log=lambda l: self.emit({"type": "render_log", "line": l}),
                      on_progress=lambda p: self.emit({"type": "render_progress", **p}),
                      on_start=self._render_started)

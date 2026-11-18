@@ -1,7 +1,7 @@
 {
   "name": "manim-ai",
   "private": true,
-  "version": "0.1.5",
+  "version": "0.1.7",
   "type": "module",
   "scripts": {
     "dev": "node scripts/sync-version.mjs && node scripts/fetch-uv.mjs && vite",
