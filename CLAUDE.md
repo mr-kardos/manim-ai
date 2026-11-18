@@ -1,0 +1,111 @@
+# Manim AI – context for Claude Code
+
+Desktop app (Windows + macOS, Tauri 2.11) in which a Claude agent turns a topic, instructions or a
+script into a Manim Community Edition math animation, renders a preview locally, checks the frames,
+and iterates with the user. Built by Krisz (Kardos Krisztián). UI language: Hungarian. Sibling apps:
+Matekos Doksi and Prezi (same Tauri + vanilla JS + Vite stack, same NSIS/universal-dmg release setup).
+
+This file replaces a long claude.ai planning/building conversation; everything decided there is below.
+
+## Current status (v0.1.8)
+
+- The "Build installers" workflow fails on BOTH windows-latest and macos-latest with
+  `npm run tauri build ... failed with exit code 1`. The actual error line has not been read yet.
+- A full `tauri build --bundles deb` of the same v0.1.8 code succeeds on Linux (Ubuntu 24.04, Rust
+  1.91), so the code compiles and bundles. Suspects: files missing/duplicated in the repo after copying
+  the zip over (check `scripts/sync-version.mjs`, `engine/manim_agent/fonts/*.ttf`,
+  `engine/manim_agent/_version.py`, `src-tauri/Cargo.lock`, no nested `manim-ai/` folder), or a
+  platform-specific issue. First step: `gh run view --log-failed` on the latest run.
+- Earlier versions (0.1.0–0.1.5) built fine on Windows; Mac builds sometimes fail only because GitHub
+  has no free macOS runner ("job was not acquired") – that is not a code problem, re-run it.
+
+## Architecture
+
+```
+src/ (vanilla JS + Vite)          window: setup wizard, chat, video stage, settings
+src-tauri/src/
+  setup.rs   first-run install: uv sidecar → Python 3.12 venv → engine+Manim → TinyTeX → self-test
+  agent.rs   spawns `python -m manim_agent.bridge`, relays JSON lines (stdin ↔ `agent-event`)
+  keys.rs    Anthropic API key in OS keychain (keyring crate, per-OS features)
+  paths.rs   env dir (ASCII-safe!), projects in Documents/Manim AI
+engine/manim_agent/ (Python, bundled as a Tauri resource, installed into the private venv)
+  bridge.py        JSON-lines protocol (documented at the top of the file); worker thread + cancel
+  agent.py         Claude tool loop (write_scene / edit_scene), retries, cost accounting,
+                   per-project system block (canvas, safe lanes, mode, style), safe-lane pixel check
+  prompts/system_prompt.md   Manim CE cheat sheet + Hungarian notation rules (main quality lever)
+  render_child.py  runs in its own process: canvas/style/template setup, Hungarian conventions
+                   enforced in code, @@PROGRESS heartbeat protocol, @@RESULT line
+  renderer.py      spawns render_child, parses progress, samples frames (PyAV)
+  setup_tex.py     TinyTeX download + tlmgr packages, verified with kpsewhich
+  selftest.py      renders a formula to prove the install works
+  config.py        model, PRICES, ASPECTS, SAFE_LANES, MODES, style defaults
+  sandbox.py       AST check of generated code (allowed imports only) – a guard rail, not a sandbox
+scripts/fetch-uv.mjs     downloads uv 0.13.9 into src-tauri/binaries (universal binary on macOS via lipo)
+scripts/sync-version.mjs writes package.json version into engine/manim_agent/_version.py
+```
+
+Models: `claude-sonnet-5-5` (default), `claude-opus-5-5`. Manim pinned to 0.22.1.
+
+## Product decisions (keep these)
+
+- Hungarian math notation ALWAYS (rules in system_prompt.md): decimal comma (also enforced in code for
+  DecimalNumber/axis labels), semicolons in coordinates/intervals, `\mathopen{]}a;\,b\mathclose{[}`,
+  tg/ctg/arc tg, lg/ln, ℕ contains 0, Hungarian quotes „…”.
+- Right angles: arc + dot, never a square. Enforced in render_child (Angle elbow=True → dot=True, and
+  flipped to the 90° side if it measures > 180°).
+- Vectors: one-letter vectors underlined (`\vec` is redefined to `\underline`), endpoint vectors
+  `\overrightarrow{AB}`.
+- Fonts: TeX Gyre Bonum for text (bundled, registered with manimpango) and TeX Gyre Bonum Math for
+  formulas (XeLaTeX template, `.xdv`). Both are defaults; changeable in Settings → Stílus.
+- Colour palette: user will choose later (defaults: Manim blue/yellow/red on black).
+- Aspect ratio chosen per project on the start screen (16:9, 9:16, 1:1, 4:3); short side = 8 units.
+- 9:16 safe lanes: top 10 %, bottom 20 %, right 12 % stay empty (TikTok/Reels UI). Model is told the
+  safe area; every preview is pixel-checked; player shows an overlay.
+- Mode per project: full explanation vs animation only (switch next to the chat input).
+- No render timeouts. A slow render is not an error; timeouts made the model rewrite working code and
+  wasted credits. The Stop button is the only limit. The model must fix errors with small edit_scene
+  changes, never full rewrites.
+- Exact API cost shown after every call and per request/project (prices in config.PRICES, from the
+  official pricing page: Sonnet 5.5 $2/$10, cache write $2.50, cache read $0.10; Opus 5.5 double,
+  cache read $0.20).
+- Detailed live progress: phase, formula being compiled, animation n/total + %, stall warnings.
+
+## Hard-won lessons (do not regress)
+
+- **Windows stdin freeze:** every subprocess the engine starts must get `stdin=subprocess.DEVNULL`.
+  Inheriting the bridge's stdin pipe (which the bridge is blocked reading) freezes the child at Python
+  startup until the next command. This caused all the early "render timed out" failures.
+- **tlmgr on Windows:** `tlmgr.bat` can exit 0 when it failed. Always verify installed files with
+  kpsewhich (setup_tex.missing_files). Call tlmgr by absolute path but do NOT resolve symlinks
+  (on macOS/Linux it is a symlink and breaks when resolved). `tlmgr update --self` is often needed.
+- **Env dir must be ASCII without spaces** (LaTeX breaks on `C:\Users\Krisztián`): LOCALAPPDATA\ManimAI,
+  falling back to C:\ProgramData\ManimAI; ~/Library/ManimAI on macOS. LaTeX temp files go to
+  `MANIM_AGENT_TEX_DIR` inside it.
+- **Engine updates:** install with `--reinstall-package manim-agent` (otherwise uv may keep old files).
+  The engine reports its version in the `ready` event; the UI warns on mismatch.
+- **Cargo:** keep the committed Cargo.lock. Without it, cargo picked tauri-runtime 2.12 with tauri 2.11
+  and the build failed inside the tauri crate.
+- **Manim 0.22 internals:** `Scene.wait` calls `play(Wait())` internally (count once);
+  `tex_to_svg_file` receives Manim's `\special{dvisvgm:raw…}` wrapper (strip it for display).
+- TinyTeX releases are versioned assets (`TinyTeX-1-windows-v2026.11.exe` is a 7-Zip SFX, run with `-y`
+  in the target dir; macOS/Linux are `.tar.xz`). The latest tag is read from the /releases/latest redirect.
+
+## Release process
+
+1. Bump the version in `package.json`, `src-tauri/Cargo.toml`, `src-tauri/tauri.conf.json`,
+   the `manim-ai` entry in `src-tauri/Cargo.lock`, and `update.json` (old installs show it as a notice).
+2. `npm run build` regenerates `engine/manim_agent/_version.py`.
+3. Push, then run the workflow: `gh workflow run "Build installers"` (Actions tab → Run workflow).
+   It publishes a prerelease tagged `v<version>`.
+4. A changed version makes installed apps refresh the engine and re-check LaTeX on next start.
+- Krisz wants packages/zips named by version, e.g. `manim-ai-v0.1.8.zip`.
+- Installers are unsigned (SmartScreen / Gatekeeper warnings, same as Doksi).
+
+## Testing tips
+
+- Engine alone: `cd engine && uv venv --python 3.12 && uv pip install -e .` then
+  `uv run manim-agent` (CLI) or `python -m manim_agent.bridge` (JSON lines).
+- Renderer without the API: `from manim_agent.renderer import render` on a scene file; progress via
+  `on_progress`. Agent logic can be tested with a fake client exposing `messages.stream(...)`.
+- Windows-specific behaviour (pipes, tlmgr.bat, paths) cannot be reproduced on Linux: test on the
+  real machine with `npm run tauri dev`.
