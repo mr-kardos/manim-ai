@@ -12,7 +12,7 @@ const $ = s => document.querySelector(s);
 const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 marked.use({ renderer: { html: t => esc(t.raw ?? t.text ?? '') } });   // never render raw HTML from the model
 
-const LS_MODEL = 'manimai.model', LS_LAST = 'manimai.lastProject', LS_ASPECT = 'manimai.aspect';
+const LS_MODEL = 'manimai.model', LS_LAST = 'manimai.lastProject', LS_ASPECT = 'manimai.aspect', LS_MODE = 'manimai.mode';
 const MODELS = { 'claude-sonnet-5-5': 'Claude Sonnet 5.5', 'claude-opus-5-5': 'Claude Opus 5.5' };
 const EXAMPLES = [
   'A derivált mint az érintő meredeksége, egy mozgó ponttal az x² grafikonján',
@@ -31,6 +31,7 @@ const state = {
   pendingFirst: null,     // first message of a new project, sent once it is open
   exportPath: null,
   newAspect: localStorage.getItem(LS_ASPECT) || '16:9',   // chosen on the empty screen for the next project
+  newMode: localStorage.getItem(LS_MODE) || 'explain',     // explain = full explanation, clean = animation only
   style: null,
   pid: null,             // engine process; events from an older one are ignored
   env: null,
@@ -319,6 +320,7 @@ function onOpened(p) {
   localStorage.setItem(LS_LAST, p.path);
   document.querySelectorAll('#projects li').forEach(li => li.classList.toggle('active', li.dataset.path === p.path));
   $('#title').value = p.title;
+  $('#modeExplain').checked = (p.mode || 'explain') === 'explain';
   showMeta();
   $('#messages').innerHTML = '';
   $('#exportResult').hidden = true;
@@ -416,7 +418,7 @@ function submit(text) {
   if (!text || state.busy) return;
   if (!state.project) {                 // first message creates the project
     state.pendingFirst = text;
-    send({ cmd: 'new', title: text.split('\n')[0].slice(0, 60), aspect: state.newAspect });
+    send({ cmd: 'new', title: text.split('\n')[0].slice(0, 60), aspect: state.newAspect, mode: state.newMode });
     return;
   }
   userMsg(text);
@@ -430,6 +432,8 @@ function showEmpty() {
   $('#video').hidden = true; $('#video').removeAttribute('src');
   $('#empty').hidden = false;
   $('#aspects').hidden = !!state.project;
+  $('#lanes').hidden = true; $('#laneToggle').hidden = true;
+  if (!state.project) $('#modeExplain').checked = state.newMode === 'explain';
   setScreenAspect('16:9');          // the start screen stays wide; videos take the project's shape
   if (!state.project) showMeta();
   document.querySelectorAll('#aspects button').forEach(b => b.classList.toggle('on', b.dataset.aspect === state.newAspect));
@@ -453,6 +457,9 @@ function showVersion(n, path) {
   v.src = videoUrl(path || `${state.project.path}/renders/v${String(n).padStart(3, '0')}.mp4`);
   v.hidden = false; $('#empty').hidden = true;
   setScreenAspect(state.project?.aspect);
+  const lanes = state.project?.aspect === '9:16';
+  $('#laneToggle').hidden = !lanes;
+  $('#lanes').hidden = !lanes || !$('#showLanes').checked;
   v.play().catch(() => {});
   $('#versions').hidden = false; $('#exportBar').hidden = false; $('#drawers').hidden = false;
   renderChips();
@@ -615,5 +622,19 @@ const fmtUsd = n => {
   return (v < 0.01 ? v.toFixed(4) : v < 1 ? v.toFixed(3) : v.toFixed(2)).replace('.', ',') + ' $';
 };
 const fmtTok = n => (n >= 1000 ? (n / 1000).toFixed(1).replace('.', ',') + 'k' : String(n || 0));
+
+$('#showLanes').onchange = () => { $('#lanes').hidden = !$('#showLanes').checked; };
+$('#modeExplain').onchange = () => {
+  const mode = $('#modeExplain').checked ? 'explain' : 'clean';
+  if (state.project) {
+    state.project.mode = mode;
+    send({ cmd: 'set_mode', mode });
+    activity(mode === 'explain'
+      ? 'Magyarázó mód: a következő módosítástól cím, lépésenkénti feliratok és összegzés is lesz.'
+      : 'Csak animáció mód: a következő módosítástól nem lesz magyarázó szöveg, csak a matematikai jelölések.');
+  } else {
+    state.newMode = mode; localStorage.setItem(LS_MODE, mode);
+  }
+};
 
 boot();

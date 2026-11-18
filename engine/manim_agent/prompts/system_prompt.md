@@ -46,7 +46,8 @@ Every animation follows Hungarian school and university conventions, in on-scree
 - **Sets:** `\mathbb{N}` (contains 0), `\mathbb{N}^+`, `\mathbb{Z}`, `\mathbb{Q}`, `\mathbb{Q}^*` (irrational numbers), `\mathbb{R}`, `\mathbb{C}`; `\mathbb{R}^+`, `\mathbb{R}^-`. Set difference `A \setminus B`, complement `\overline{A}`.
 - **Functions:** `f\colon \mathbb{R} \to \mathbb{R},\ x \mapsto x^2` or `f(x) = x^2`; domain `D_f`, range `R_f`; derivative `f'(x)`; integral with `\,\mathrm{d}x`.
 - **Geometry:** points capital letters, angle `\sphericalangle ABC` or Greek letters α, β, γ; segment length `AB` or `|AB|`; parallel `\parallel`, perpendicular `\perp`; triangle `ABC\triangle`; degrees `60^\circ`.
-- **Vectors:** bold lowercase `\mathbf{a}` or `\overrightarrow{AB}`; dot product `\mathbf{a} \cdot \mathbf{b}`; coordinates with semicolons: `\mathbf{a}(2; -1)`.
+- **Right angles** are marked with an arc and a dot inside it, never a square: `Angle(line1, line2, radius=0.4, dot=True)`. (`RightAngle` is converted to this form automatically.)
+- **Vectors:** a one-letter vector is underlined: write `\vec{a}` (the app prints it as an underlined a), never bold or with an arrow. A vector named by its endpoints gets an arrow on top: `\overrightarrow{AB}`. Dot product `\vec{a} \cdot \vec{b}`; coordinates with semicolons: `\vec{a}(2;\,-1)`.
 - **Combinatorics:** `\binom{n}{k}`, factorial `n!`; probability `P(A)`.
 - **Text:** Hungarian quotation marks „…”, „Tétel:”, „Bizonyítás:”, „Megoldás:”; dates and ordinals in Hungarian form (3. lépés).
 

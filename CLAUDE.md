@@ -1,3 +1,7 @@
+# CLAUDE.md
+
+This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+
 # Manim AI – context for Claude Code
 
 Desktop app (Windows + macOS, Tauri 2.11) in which a Claude agent turns a topic, instructions or a
@@ -16,8 +20,24 @@ This file replaces a long claude.ai planning/building conversation; everything d
   the zip over (check `scripts/sync-version.mjs`, `engine/manim_agent/fonts/*.ttf`,
   `engine/manim_agent/_version.py`, `src-tauri/Cargo.lock`, no nested `manim-ai/` folder), or a
   platform-specific issue. First step: `gh run view --log-failed` on the latest run.
+- **Root cause found and fixed (not yet re-run in CI):** commit `5fdda46` (v0.1.8) put the v0.1.8
+  files flattened into the repo ROOT, while `src-tauri/`, `engine/` and `src/` still held v0.1.7
+  (so package.json said 0.1.8 but tauri.conf/Cargo said 0.1.7, plus a stray root
+  `tauri.conf.json`/`Cargo.toml`). The changed files were moved to their real paths, exact duplicates
+  deleted, and `download` (the lost `.gitignore`) renamed back. Only these files belong in the
+  root: `package.json`, `package-lock.json`, `index.html`, `vite.config.js`, `update.json`,
+  `README.md`, `CLAUDE.md`. When applying a zip, keep its folder structure.
 - Earlier versions (0.1.0–0.1.5) built fine on Windows; Mac builds sometimes fail only because GitHub
   has no free macOS runner ("job was not acquired") – that is not a code problem, re-run it.
+
+## Commands
+
+- `npm install`, then `npm run tauri dev` – runs the app (Vite on port 1421, strictPort).
+- `npm run dev` / `npm run build` first run `scripts/sync-version.mjs` (writes `_version.py`) and
+  `scripts/fetch-uv.mjs` (uv into `src-tauri/binaries/`, gitignored), then Vite.
+- `npm run tauri build -- --bundles nsis` (Windows) / `--target universal-apple-darwin --bundles app,dmg`
+  (macOS) – what CI runs via tauri-action.
+- No test suite, linter or formatter is configured. Engine checks are manual (see Testing tips).
 
 ## Architecture
 
@@ -62,7 +82,8 @@ Models: `claude-sonnet-5-5` (default), `claude-opus-5-5`. Manim pinned to 0.22.1
 - 9:16 safe lanes: top 10 %, bottom 20 %, right 12 % stay empty (TikTok/Reels UI). Model is told the
   safe area; every preview is pixel-checked; player shows an overlay.
 - Mode per project: full explanation vs animation only (switch next to the chat input).
-- No render timeouts. A slow render is not an error; timeouts made the model rewrite working code and
+- No render timeouts (`PREVIEW_TIMEOUT_S`/`FINAL_TIMEOUT_S` are None unless the
+  `MANIM_AGENT_PREVIEW_TIMEOUT` env var is set; README's "timeouts" wording is outdated). A slow render is not an error; timeouts made the model rewrite working code and
   wasted credits. The Stop button is the only limit. The model must fix errors with small edit_scene
   changes, never full rewrites.
 - Exact API cost shown after every call and per request/project (prices in config.PRICES, from the

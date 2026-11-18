@@ -173,3 +173,22 @@ dialog { max-height: 90vh; }
 .toast { position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%); background: var(--raised); border: 1px solid var(--line); border-radius: 10px; padding: 10px 16px; max-width: 70ch; box-shadow: 0 8px 30px rgba(0, 0, 0, .35); z-index: 10; }
 
 @media (max-width: 1180px) { .app { grid-template-columns: 190px minmax(0, 1fr) 340px; } }
+
+/* safe lanes over 9:16 videos (TikTok / Reels / Shorts UI) – percentages match engine config.SAFE_LANES */
+.lanes { position: absolute; inset: 0; pointer-events: none; }
+.lane { position: absolute; background: repeating-linear-gradient(45deg, rgba(252, 98, 85, .16) 0 8px, rgba(252, 98, 85, .05) 8px 16px);
+        border: 1px dashed rgba(252, 98, 85, .55); display: flex; align-items: center; justify-content: center; }
+.lane span { font-size: 11px; color: #ffd0cb; background: rgba(0, 0, 0, .55); padding: 1px 6px; border-radius: 4px; }
+.lane.top { top: 0; left: 0; right: 0; height: 10%; }
+.lane.bottom { bottom: 0; left: 0; right: 0; height: 20%; align-items: flex-start; padding-top: 8px; }
+.lane.right { top: 10%; bottom: 20%; right: 0; width: 12%; }
+.lane-toggle { display: flex; align-items: center; gap: 6px; color: var(--muted); font-size: 13px; margin-left: auto; cursor: pointer; }
+
+/* explanation mode switch */
+.mode { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--text); cursor: pointer; user-select: none; }
+.mode input { position: absolute; opacity: 0; width: 1px; height: 1px; }
+.mode .switch { width: 30px; height: 17px; border-radius: 9px; background: var(--line); position: relative; transition: background .15s; flex: none; }
+.mode .switch::after { content: ''; position: absolute; top: 2px; left: 2px; width: 13px; height: 13px; border-radius: 50%; background: var(--text); transition: transform .15s; }
+.mode input:checked + .switch { background: var(--blue); }
+.mode input:checked + .switch::after { transform: translateX(13px); background: var(--blue-ink); }
+.mode input:focus-visible + .switch { outline: 2px solid var(--blue); outline-offset: 2px; }

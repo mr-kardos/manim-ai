@@ -7,6 +7,7 @@ render) run on a worker thread, so "cancel" is handled while they run.
 Commands (stdin):
   {"cmd": "list"}
   {"cmd": "new",    "title": "...", "aspect": "9:16"}   create + open a project (16:9, 9:16, 1:1, 4:3)
+  {"cmd": "set_mode", "mode": "clean"}             explain = full explanation, clean = animation only
   {"cmd": "get_style"} / {"cmd": "set_style", "style": {...}}   fonts, colours, notation (config.DEFAULT_STYLE)
   {"cmd": "open",   "project": "id-or-path"}
   {"cmd": "rename", "title": "..."}
@@ -88,6 +89,11 @@ class Bridge:
             emit({"type": "style", "style": cfg.save_style(msg.get("style") or {}),
                   "aspects": {k: v[2] for k, v in cfg.ASPECTS.items()}})
             return
+        if cmd == "set_mode":
+            if self.agent:
+                self.agent.set_mode(msg.get("mode", "explain"))
+                emit({"type": "mode", "mode": self.agent.project.mode})
+            return
         if cmd == "set_model":
             self.model = msg["model"]
             if self.agent:
@@ -100,6 +106,7 @@ class Bridge:
         if cmd == "new":
             project = Project.create(msg.get("title") or "Névtelen animáció")
             project.aspect = msg.get("aspect") or "16:9"
+            project.mode = msg.get("mode") or "explain"
             self.opened(project)
             emit({"type": "projects", "items": Project.list_summaries()})
         elif cmd == "open":

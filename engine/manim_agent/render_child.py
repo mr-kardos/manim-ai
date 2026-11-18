@@ -201,7 +201,10 @@ def apply_canvas_and_style(config, aspect: str) -> None:
             cls.set_default(font=style["text_font"])
     if style.get("math_font") == "bonum":
         config.tex_template = bonum_template()
+    else:
+        config.tex_template.add_to_preamble(VECTOR_MACRO)
     use_decimal_comma()
+    use_dotted_right_angles()
 
 
 # Formulas in TeX Gyre Bonum Math. Needs XeLaTeX (OpenType maths fonts), which also means
@@ -214,11 +217,40 @@ BONUM_PREAMBLE = r"""
 \setmathfont{texgyrebonum-math.otf}
 """
 
+# Hungarian convention: one-letter vectors are underlined, so \vec{a} prints an underlined a.
+# (Vectors named by endpoints use \overrightarrow{AB}, which is unchanged.)
+VECTOR_MACRO = r"\renewcommand{\vec}[1]{\underline{#1}}"
+
 
 def bonum_template():
     from manim import TexTemplate
     return TexTemplate(tex_compiler="xelatex", output_format=".xdv",
-                       documentclass=r"\documentclass[preview]{standalone}", preamble=BONUM_PREAMBLE)
+                       documentclass=r"\documentclass[preview]{standalone}",
+                       preamble=BONUM_PREAMBLE + VECTOR_MACRO + "\n")
+
+
+def use_dotted_right_angles() -> None:
+    """Hungarian convention: a right angle is marked with an arc and a dot, never a square.
+    Applies to RightAngle and to Angle(..., elbow=True) alike."""
+    try:
+        from manim import PI, Angle
+        orig = Angle.__init__
+        def init(self, line1, line2, *args, elbow=False, **kwargs):
+            if elbow:
+                # without the square, Angle measures counter-clockwise, which can be the 270° side:
+                # measure first and take the other side if needed, so the arc marks the 90° angle
+                probe_kw = {k: kwargs[k] for k in ("quadrant", "other_angle") if k in kwargs}
+                probe = Angle(line1, line2, *args, **probe_kw)
+                if probe.get_value() > PI:
+                    kwargs["other_angle"] = not kwargs.get("other_angle", False)
+                kwargs["dot"] = True
+                kwargs.setdefault("dot_color", kwargs.get("color") or kwargs.get("stroke_color") or "#FFFFFF")
+                if kwargs.get("radius") is None:
+                    kwargs["radius"] = 0.4
+            return orig(self, line1, line2, *args, elbow=False, **kwargs)
+        Angle.__init__ = init
+    except Exception:  # noqa: BLE001
+        pass
 
 
 def use_decimal_comma() -> None:

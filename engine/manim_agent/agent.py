@@ -158,12 +158,25 @@ class Agent:
         c = cfg.canvas(self.project.aspect, 1080)
         fw, fh = c["frame_width"], c["frame_height"]
         label = cfg.ASPECTS.get(self.project.aspect, cfg.ASPECTS["16:9"])[2]
-        lines = ["# This project", "",
-                 f"Canvas: {label}. The frame is {fw:.1f} units wide and {fh:.1f} units tall, centred at ORIGIN: "
-                 f"keep everything within x ∈ [{-fw/2 + 0.5:.1f}, {fw/2 - 0.5:.1f}], y ∈ [{-fh/2 + 0.4:.1f}, {fh/2 - 0.4:.1f}]."]
+        canvas_line = f"Canvas: {label}. The frame is {fw:.1f} units wide and {fh:.1f} units tall, centred at ORIGIN"
+        if not cfg.SAFE_LANES.get(self.project.aspect):
+            canvas_line += (f": keep everything within x ∈ [{-fw/2 + 0.5:.1f}, {fw/2 - 0.5:.1f}], "
+                            f"y ∈ [{-fh/2 + 0.4:.1f}, {fh/2 - 0.4:.1f}]")
+        lines = ["# This project", "", canvas_line + "."]
         if fh > fw:
             lines.append("This is a vertical video: stack content top to bottom, keep text short per line, "
                          "and size titles to the narrow width (check `width` and scale down if needed).")
+        lanes = cfg.SAFE_LANES.get(self.project.aspect)
+        if lanes:
+            top, bottom = fh / 2 - lanes["top"] * fh - 0.3, -fh / 2 + lanes["bottom"] * fh + 0.3
+            left, right = -fw / 2 + 0.4, fw / 2 - lanes["right"] * fw - 0.3
+            lines.append(
+                f"SAFE AREA (mandatory): TikTok/Reels/Shorts cover the top {lanes['top']:.0%}, the bottom "
+                f"{lanes['bottom']:.0%} and the right {lanes['right']:.0%} of the frame with their own buttons and "
+                f"captions. Keep EVERY object, including titles and labels, within x ∈ [{left:.1f}, {right:.1f}], "
+                f"y ∈ [{bottom:.1f}, {top:.1f}]. Centre the composition around ({(left + right) / 2:.1f}; "
+                f"{(top + bottom) / 2:.1f}), not ORIGIN. The app checks every preview for content in these lanes.")
+        lines += ["", "Mode: " + cfg.MODES.get(self.project.mode, cfg.MODES["explain"])]
         st = cfg.load_style()
         pal = st.get("palette") or []
         lines += ["", "Style chosen by the user (background, default text colour and text font are applied "
@@ -180,6 +193,45 @@ class Agent:
         if st.get("notation", "").strip():
             lines.append("- Notation rules (always follow): " + st["notation"].strip())
         return "\n".join(lines)
+
+    def set_mode(self, mode: str) -> None:
+        if mode == self.project.mode:
+            return
+        self.project.mode = mode
+        what = "animation only (remove titles, captions and explanatory text)" if mode == "clean" \
+            else "full explanation (add a title, step captions and a conclusion)"
+        self._notes.append(f"The user switched this project to {what}. Apply it in your next change of the scene.")
+
+    def _check_safe_lanes(self, frames) -> str | None:
+        """Looks for visible content inside the safe lanes of a 9:16 video, in the sampled frames."""
+        lanes = cfg.SAFE_LANES.get(self.project.aspect)
+        if not lanes or not frames:
+            return None
+        import base64
+        import io
+        from PIL import Image
+        bg = cfg.load_style().get("background") or "#000000"
+        bg_rgb = tuple(int(bg.lstrip("#")[i:i + 2], 16) for i in (0, 2, 4))
+        hits: dict[str, list[str]] = {}
+        for f in frames:
+            img = Image.open(io.BytesIO(base64.b64decode(f.png_b64))).convert("RGB")
+            w, h = img.size
+            boxes = {"top": (0, 0, w, int(h * lanes["top"])),
+                     "bottom": (0, int(h * (1 - lanes["bottom"])), w, h),
+                     "right": (int(w * (1 - lanes["right"])), 0, w, h)}
+            for name, box in boxes.items():
+                region = img.crop(box)
+                px = list(region.getdata())
+                busy = sum(1 for p in px if sum(abs(p[i] - bg_rgb[i]) for i in range(3)) > 60)
+                if px and busy / len(px) > 0.002:
+                    t = f"{f.time_s:.1f} s"
+                    if t not in hits.setdefault(name, []):
+                        hits[name].append(t)
+        if not hits:
+            return None
+        names = {"top": "top lane (app tabs)", "bottom": "bottom lane (caption, sound)", "right": "right lane (buttons)"}
+        return "; ".join(f"content in the {names[k]} at {', '.join(v)}" for k, v in hits.items()) + \
+            ". Move or shrink it into the safe area given in 'This project'."
 
     def _render_started(self, proc) -> None:
         self._proc = proc
@@ -304,13 +356,15 @@ class Agent:
 
         version = self.project.save_version(res.video)
         frames, duration = sample_frames(res.video)
+        lane_warning = self._check_safe_lanes(frames)
         self.emit({"type": "render_done", "version": version, "seconds": round(res.seconds, 1),
                    "duration": round(duration, 1), "video": str(self.project.version_video(version))})
 
         blocks: list[dict] = [{"type": "text", "text":
             f"Render OK (version {version}, video length {duration:.1f} s). The user can see this preview now. "
             f"Below are frames at {', '.join(f'{f.time_s:.1f}s' for f in frames)}. Inspect them for layout or "
-            "math problems; fix anything wrong before replying, otherwise give the user a short summary."}]
+            "math problems; fix anything wrong before replying, otherwise give the user a short summary."
+            + (("\n\nSAFE LANE VIOLATION, must be fixed now with edit_scene: " + lane_warning) if lane_warning else "")}]
         for f in frames:
             blocks.append({"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": f.png_b64}})
         return True, {"type": "tool_result", "tool_use_id": tu["id"], "content": blocks}

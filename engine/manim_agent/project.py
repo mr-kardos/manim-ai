@@ -72,6 +72,14 @@ class Project:
         self._set_meta(aspect=value if value in cfg.ASPECTS else "16:9")
 
     @property
+    def mode(self) -> str:
+        return self._meta().get("mode") or "explain"
+
+    @mode.setter
+    def mode(self, value: str) -> None:
+        self._set_meta(mode=value if value in cfg.MODES else "explain")
+
+    @property
     def cost(self) -> float:
         return float(self._meta().get("cost_usd") or 0)
 
@@ -84,7 +92,7 @@ class Project:
         vs = self.versions()
         stamp = max((p.stat().st_mtime for p in self.root.iterdir()), default=0)
         return {"id": self.root.name, "title": self.title, "path": str(self.root), "versions": vs,
-                "aspect": self.aspect, "cost": round(self.cost, 4),
+                "aspect": self.aspect, "mode": self.mode, "cost": round(self.cost, 4),
                 "latest_video": str(self.version_video(vs[-1])) if vs else None, "updated": stamp}
 
     @classmethod

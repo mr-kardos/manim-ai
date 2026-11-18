@@ -99,3 +99,17 @@ def save_style(style: dict) -> dict:
     style_path().parent.mkdir(parents=True, exist_ok=True)
     style_path().write_text(json.dumps(clean, ensure_ascii=False, indent=1), encoding="utf-8")
     return clean
+
+
+# --- Safe lanes for vertical (9:16) videos: TikTok / Reels / Shorts draw their UI over these
+# parts of the frame (caption and sound at the bottom, tabs at the top, buttons on the right),
+# as fractions of the frame height / width. Content must stay out of them.
+SAFE_LANES = {"9:16": {"top": 0.10, "bottom": 0.20, "right": 0.12}}
+
+MODES = {
+    "explain": ("Full explanation: a title, short on-screen captions that explain each step, and a "
+                "conclusion at the end. Pace it so viewers can read every caption."),
+    "clean": ("Animation only: NO titles, captions, explanatory sentences or conclusions on screen. "
+              "Show only what belongs to the mathematics itself: the figures, formulas, and labels of "
+              "points, axes, angles and quantities. The video will be narrated or explained separately."),
+}
