@@ -63,7 +63,9 @@ def render(scene_file: Path, media_dir: Path, quality: str = cfg.PREVIEW_QUALITY
            "--media-dir", str(media_dir), "--quality", quality, "--output-name", output_name]
     start = time.monotonic()
     proc = subprocess.Popen(
-        cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+        # stdin=DEVNULL is essential on Windows: inheriting the engine's stdin pipe (which the
+        # engine is blocked reading) freezes the child at Python startup until the next command.
+        cmd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
         encoding="utf-8", errors="replace", env=_child_env(),
         cwd=str(scene_file.parent),
         **({"creationflags": subprocess.CREATE_NO_WINDOW} if os.name == "nt" else {}),

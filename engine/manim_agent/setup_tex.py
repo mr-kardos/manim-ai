@@ -75,10 +75,10 @@ def extract(archive: Path, into: Path) -> None:
     into.mkdir(parents=True, exist_ok=True)
     if archive.suffix == ".exe":
         # self-extracting 7-Zip archive: -y extracts into the working directory
-        subprocess.run([str(archive), "-y"], cwd=into, check=True,
+        subprocess.run([str(archive), "-y"], cwd=into, check=True, stdin=subprocess.DEVNULL,
                        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, **NO_WINDOW)
     elif shutil.which("tar"):
-        subprocess.run(["tar", "xf", str(archive), "-C", str(into)], check=True)
+        subprocess.run(["tar", "xf", str(archive), "-C", str(into)], check=True, stdin=subprocess.DEVNULL)
     else:
         with tarfile.open(archive) as t:
             t.extractall(into, filter="tar")
@@ -101,7 +101,7 @@ REQUIRED_FILES = {
 
 def tlmgr(tl: Path, *args: str) -> tuple[int, str]:
     """Runs tlmgr, showing its output in the setup log as it goes."""
-    p = subprocess.Popen([str(tl), *args], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+    p = subprocess.Popen([str(tl), *args], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
                          encoding="utf-8", errors="replace", **NO_WINDOW)
     lines = []
     assert p.stdout is not None
@@ -119,7 +119,7 @@ def missing_files(bin_dir: Path) -> list[str]:
     kpse = bin_dir / f"kpsewhich{exe}"
     missing = []
     for f in REQUIRED_FILES:
-        r = subprocess.run([str(kpse), f], capture_output=True, text=True, **NO_WINDOW)
+        r = subprocess.run([str(kpse), f], stdin=subprocess.DEVNULL, capture_output=True, text=True, **NO_WINDOW)
         if not r.stdout.strip():
             missing.append(f)
     if not (bin_dir / f"dvisvgm{exe}").exists():
