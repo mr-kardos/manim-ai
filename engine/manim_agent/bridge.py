@@ -121,7 +121,11 @@ def main() -> None:
     sys.stdout.reconfigure(encoding="utf-8")  # type: ignore[attr-defined]
     sys.stdin.reconfigure(encoding="utf-8")  # type: ignore[attr-defined]
     bridge = Bridge()
-    emit({"type": "ready", "model": bridge.model})
+    try:
+        from ._version import APP_VERSION as engine_version
+    except ImportError:
+        engine_version = "unknown"
+    emit({"type": "ready", "model": bridge.model, "engine_version": engine_version})
     for line in sys.stdin:
         line = line.strip()
         if not line:

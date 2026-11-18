@@ -146,7 +146,10 @@ fn install(app: &AppHandle, full: bool) -> Result<(), String> {
     let _ = std::fs::remove_dir_all(&src);
     copy_dir(&paths::engine_resource(app), &src).map_err(|e| format!("A motor másolása nem sikerült: {e}"))?;
     let mut cmd = paths::python_command(app, &uv, None);
-    cmd.args(["pip", "install", "--python"]).arg(&python).arg(&src);
+    // --reinstall-package: the engine's own version number rarely changes, so without it uv
+    // may keep the old engine files. Manim and the other dependencies stay cached.
+    cmd.args(["pip", "install", "--reinstall-package", "manim-agent", "--refresh-package", "manim-agent", "--python"])
+        .arg(&python).arg(&src);
     run(cmd, |l| report(app, "packages", "log", Some(l.into()), None))?;
     report(app, "packages", "done", None, None);
 

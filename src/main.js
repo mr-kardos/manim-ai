@@ -161,6 +161,9 @@ function engineDown() {
 function onEvent(ev) {
   switch (ev.type) {
     case 'ready':
+      if (ev.engine_version !== APP_VERSION) {
+        activity(`A háttérmotor régi verziója fut (${ev.engine_version || '?'}, az alkalmazás v${APP_VERSION}). Telepítsd újra a környezetet.`, 'err', 'Újratelepítés', () => $('#btnRepair').click());
+      }
       send({ cmd: 'list' });
       if (state.project) send({ cmd: 'open', project: state.project.path });
       else if (localStorage.getItem(LS_LAST)) send({ cmd: 'open', project: localStorage.getItem(LS_LAST) });

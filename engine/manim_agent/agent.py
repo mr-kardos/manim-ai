@@ -136,6 +136,14 @@ class Agent:
         if proc is not None and proc.poll() is None:
             proc.kill()
 
+    def _render_started(self, proc) -> None:
+        self._proc = proc
+        try:
+            from ._version import APP_VERSION as v
+        except ImportError:
+            v = "?"
+        self.emit({"type": "render_log", "line": f"[Manim AI] renderelő elindult (folyamat {proc.pid}, motor v{v})"})
+
     def _check_cancel(self) -> None:
         if self._cancel.is_set():
             raise Cancelled()
@@ -236,7 +244,7 @@ class Agent:
         res = render(self.project.scene_file, self.project.media_dir,
                      on_log=lambda l: self.emit({"type": "render_log", "line": l}),
                      on_progress=lambda p: self.emit({"type": "render_progress", **p}),
-                     on_start=lambda p: setattr(self, "_proc", p))
+                     on_start=self._render_started)
         self._proc = None
         self._check_cancel()
 
