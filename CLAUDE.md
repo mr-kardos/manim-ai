@@ -13,14 +13,7 @@ This file replaces a long claude.ai planning/building conversation; everything d
 
 ## Current status (v0.1.8)
 
-- The "Build installers" workflow fails on BOTH windows-latest and macos-latest with
-  `npm run tauri build ... failed with exit code 1`. The actual error line has not been read yet.
-- A full `tauri build --bundles deb` of the same v0.1.8 code succeeds on Linux (Ubuntu 24.04, Rust
-  1.91), so the code compiles and bundles. Suspects: files missing/duplicated in the repo after copying
-  the zip over (check `scripts/sync-version.mjs`, `engine/manim_agent/fonts/*.ttf`,
-  `engine/manim_agent/_version.py`, `src-tauri/Cargo.lock`, no nested `manim-ai/` folder), or a
-  platform-specific issue. First step: `gh run view --log-failed` on the latest run.
-- **Root cause found and fixed (not yet re-run in CI):** commit `5fdda46` (v0.1.8) put the v0.1.8
+- **Fixed in `0cbe10f`; the Windows and macOS builds both passed and v0.1.8 is published as a prerelease.** Cause: commit `5fdda46` (v0.1.8) put the v0.1.8
   files flattened into the repo ROOT, while `src-tauri/`, `engine/` and `src/` still held v0.1.7
   (so package.json said 0.1.8 but tauri.conf/Cargo said 0.1.7, plus a stray root
   `tauri.conf.json`/`Cargo.toml`). The changed files were moved to their real paths, exact duplicates
