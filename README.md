@@ -24,6 +24,11 @@ system keychain.
   Update that table if prices change. Each project's running total is in its `meta.json`.
 - The aspect ratio (16:9, 9:16, 1:1, 4:3) is chosen per project on the start screen and fixed for
   that project. The short side is always 8 Manim units.
+- Hungarian notation is built in: decimal comma (enforced for automatic numbers), right angles as
+  arc + dot (RightAngle is converted automatically), `\vec{a}` prints underlined, `\overrightarrow{AB}`.
+- 9:16 projects keep TikTok/Reels safe lanes (`SAFE_LANES` in config.py): the model is told the safe
+  area and every preview is checked for content in the lanes; the player shows them as an overlay.
+- Mode per project: full explanation or animation only (switch next to the chat input).
 - Style (text font, colours, notation rules) is global, set in Settings, stored in
   `Documents/Manim AI/style.json`. The bundled TeX Gyre Bonum font is registered at render time.
 

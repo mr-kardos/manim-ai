@@ -1,0 +1,414 @@
+"""The agent: talks to Claude, applies code changes, renders, and feeds results back.
+
+UI-agnostic: everything the user should see is reported through `emit(event)`
+with plain dicts, so the CLI and the Tauri bridge both just forward events.
+"""
+from __future__ import annotations
+
+import copy
+import shutil
+import threading
+import time
+from importlib import resources
+from typing import Any, Callable
+
+from . import config as cfg
+from .project import Project, strip_images
+from .renderer import render, sample_frames
+from .sandbox import check_code
+
+Emit = Callable[[dict[str, Any]], None]
+
+SYSTEM_PROMPT = resources.files("manim_agent").joinpath("prompts/system_prompt.md").read_text(encoding="utf-8")
+
+TOOLS = [
+    {
+        "name": "write_scene",
+        "description": (
+            "Replace the whole scene file with new code, then render a low-quality preview. "
+            "Returns the render error, or still frames from the finished video for you to inspect. "
+            "Use only for the first version, or when the user asks to start over. "
+            "To fix errors or make changes, use edit_scene: rewriting the whole file is slow and costly."
+        ),
+        "input_schema": {
+            "type": "object",
+            "properties": {"code": {"type": "string", "description": "Complete Python source defining MainScene."}},
+            "required": ["code"],
+        },
+    },
+    {
+        "name": "edit_scene",
+        "description": (
+            "Apply exact find-and-replace edits to the current scene file, then render a preview. "
+            "Each old_str must appear exactly once in the current code. Edits apply in order. "
+            "Prefer this over write_scene for changes, so unchanged parts stay identical."
+        ),
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "edits": {
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "properties": {"old_str": {"type": "string"}, "new_str": {"type": "string"}},
+                        "required": ["old_str", "new_str"],
+                    },
+                    "minItems": 1,
+                }
+            },
+            "required": ["edits"],
+        },
+    },
+]
+
+
+class ToolError(Exception):
+    """A tool call that failed before rendering (bad edit, unsafe code)."""
+
+
+class Cancelled(Exception):
+    """The user pressed Stop."""
+
+
+class Agent:
+    def __init__(self, project: Project, emit: Emit, client=None, model: str = cfg.MODEL):
+        if client is None:
+            import anthropic
+            client = anthropic.Anthropic()
+        self.client = client
+        self.model = model
+        self.project = project
+        self.emit = emit
+        self.messages: list[dict] = project.load_history()
+        self._notes: list[str] = []
+        self._cancel = threading.Event()
+        self._proc = None
+
+    # ------------------------------------------------------------------ public
+    def send(self, user_text: str) -> None:
+        """Handle one user message: run the model/tool loop until the model replies in text."""
+        text = user_text
+        if self._notes:
+            text = "\n\n".join(f"[App note: {n}]" for n in self._notes) + "\n\n" + user_text
+            self._notes.clear()
+        self.messages.append({"role": "user", "content": [{"type": "text", "text": text}]})
+
+        failures = 0
+        self.turn_cost = 0.0
+        self._cancel.clear()
+        try:
+            for step in range(cfg.MAX_STEPS_PER_TURN):
+                self._check_cancel()
+                force_text = failures >= cfg.MAX_CONSECUTIVE_FAILURES or step == cfg.MAX_STEPS_PER_TURN - 1
+                msg = self._call_model(force_text)
+                content = _serialize(msg.content) or [{"type": "text", "text": "(no reply)"}]
+                self.messages.append({"role": "assistant", "content": content})
+
+                tool_uses = [b for b in content if b["type"] == "tool_use"]
+                if not tool_uses:
+                    break
+
+                results = []
+                for tu in tool_uses:
+                    if msg.stop_reason == "max_tokens" and tu is tool_uses[-1]:
+                        results.append(_error_result(tu["id"], "Your output was cut off by the token limit. "
+                                       "Use edit_scene with smaller edits, or write a shorter scene."))
+                        failures += 1
+                        continue
+                    ok, result = self._run_tool(tu, failures)
+                    failures = 0 if ok else failures + 1
+                    results.append(result)
+                self.messages.append({"role": "user", "content": results})
+        except Cancelled:
+            self._repair_history()
+            self._notes.append("The user pressed Stop and interrupted your previous turn.")
+            self.emit({"type": "cancelled"})
+        except Exception as e:  # network/API errors: keep the conversation consistent
+            self._repair_history()
+            self.emit({"type": "error", "message": f"{type(e).__name__}: {e}"})
+        finally:
+            self.project.save_history(self.messages)
+            self.emit({"type": "turn_done", "turn_cost": round(self.turn_cost, 4),
+                       "project_cost": round(self.project.cost, 4)})
+
+    def cancel(self) -> None:
+        """Stop the current turn: interrupts the model stream and kills a running render."""
+        self._cancel.set()
+        proc = self._proc
+        if proc is not None and proc.poll() is None:
+            proc.kill()
+
+    def _account(self, msg) -> None:
+        """Exact cost of one API call, from the usage the API reports."""
+        u = msg.usage
+        cost = cfg.cost_usd(self.model, u)
+        if cost is not None:
+            self.turn_cost += cost
+            total = self.project.add_cost(cost)
+        else:
+            total = self.project.cost
+        self.emit({"type": "usage", "model": self.model, "cost": None if cost is None else round(cost, 5),
+                   "turn_cost": round(self.turn_cost, 4), "project_cost": round(total, 4),
+                   "input": u.input_tokens, "output": u.output_tokens,
+                   "cache_write": getattr(u, "cache_creation_input_tokens", 0) or 0,
+                   "cache_read": getattr(u, "cache_read_input_tokens", 0) or 0})
+
+    def _project_block(self) -> str:
+        """Per-project instructions: canvas size and the user's style. Kept outside the cached prompt."""
+        c = cfg.canvas(self.project.aspect, 1080)
+        fw, fh = c["frame_width"], c["frame_height"]
+        label = cfg.ASPECTS.get(self.project.aspect, cfg.ASPECTS["16:9"])[2]
+        canvas_line = f"Canvas: {label}. The frame is {fw:.1f} units wide and {fh:.1f} units tall, centred at ORIGIN"
+        if not cfg.SAFE_LANES.get(self.project.aspect):
+            canvas_line += (f": keep everything within x ∈ [{-fw/2 + 0.5:.1f}, {fw/2 - 0.5:.1f}], "
+                            f"y ∈ [{-fh/2 + 0.4:.1f}, {fh/2 - 0.4:.1f}]")
+        lines = ["# This project", "", canvas_line + "."]
+        if fh > fw:
+            lines.append("This is a vertical video: stack content top to bottom, keep text short per line, "
+                         "and size titles to the narrow width (check `width` and scale down if needed).")
+        lanes = cfg.SAFE_LANES.get(self.project.aspect)
+        if lanes:
+            top, bottom = fh / 2 - lanes["top"] * fh - 0.3, -fh / 2 + lanes["bottom"] * fh + 0.3
+            left, right = -fw / 2 + 0.4, fw / 2 - lanes["right"] * fw - 0.3
+            lines.append(
+                f"SAFE AREA (mandatory): TikTok/Reels/Shorts cover the top {lanes['top']:.0%}, the bottom "
+                f"{lanes['bottom']:.0%} and the right {lanes['right']:.0%} of the frame with their own buttons and "
+                f"captions. Keep EVERY object, including titles and labels, within x ∈ [{left:.1f}, {right:.1f}], "
+                f"y ∈ [{bottom:.1f}, {top:.1f}]. Centre the composition around ({(left + right) / 2:.1f}; "
+                f"{(top + bottom) / 2:.1f}), not ORIGIN. The app checks every preview for content in these lanes.")
+        lines += ["", "Mode: " + cfg.MODES.get(self.project.mode, cfg.MODES["explain"])]
+        st = cfg.load_style()
+        pal = st.get("palette") or []
+        lines += ["", "Style chosen by the user (background, default text colour and text font are applied "
+                  "automatically; do not override them unless the user asks):",
+                  f"- Background {st.get('background')}, text colour {st.get('text_color')}"
+                  + (f", text font {st['text_font']}" if st.get("text_font") else "") + "."]
+        if st.get("math_font") == "bonum":
+            lines.append("- Formulas compile with XeLaTeX in TeX Gyre Bonum Math (applied automatically): "
+                         "accented letters work inside \\text{...}; do not load packages or change the TeX template.")
+        if pal:
+            names = ["main objects", "secondary objects", "highlights"]
+            lines.append("- Colour roles, used consistently: " + ", ".join(
+                f'{names[i] if i < len(names) else "extra"}: ManimColor("{c}")' for i, c in enumerate(pal)) + ".")
+        if st.get("notation", "").strip():
+            lines.append("- Notation rules (always follow): " + st["notation"].strip())
+        return "\n".join(lines)
+
+    def set_mode(self, mode: str) -> None:
+        if mode == self.project.mode:
+            return
+        self.project.mode = mode
+        what = "animation only (remove titles, captions and explanatory text)" if mode == "clean" \
+            else "full explanation (add a title, step captions and a conclusion)"
+        self._notes.append(f"The user switched this project to {what}. Apply it in your next change of the scene.")
+
+    def _check_safe_lanes(self, frames) -> str | None:
+        """Looks for visible content inside the safe lanes of a 9:16 video, in the sampled frames."""
+        lanes = cfg.SAFE_LANES.get(self.project.aspect)
+        if not lanes or not frames:
+            return None
+        import base64
+        import io
+        from PIL import Image
+        bg = cfg.load_style().get("background") or "#000000"
+        bg_rgb = tuple(int(bg.lstrip("#")[i:i + 2], 16) for i in (0, 2, 4))
+        hits: dict[str, list[str]] = {}
+        for f in frames:
+            img = Image.open(io.BytesIO(base64.b64decode(f.png_b64))).convert("RGB")
+            w, h = img.size
+            boxes = {"top": (0, 0, w, int(h * lanes["top"])),
+                     "bottom": (0, int(h * (1 - lanes["bottom"])), w, h),
+                     "right": (int(w * (1 - lanes["right"])), 0, w, h)}
+            for name, box in boxes.items():
+                region = img.crop(box)
+                px = list(region.getdata())
+                busy = sum(1 for p in px if sum(abs(p[i] - bg_rgb[i]) for i in range(3)) > 60)
+                if px and busy / len(px) > 0.002:
+                    t = f"{f.time_s:.1f} s"
+                    if t not in hits.setdefault(name, []):
+                        hits[name].append(t)
+        if not hits:
+            return None
+        names = {"top": "top lane (app tabs)", "bottom": "bottom lane (caption, sound)", "right": "right lane (buttons)"}
+        return "; ".join(f"content in the {names[k]} at {', '.join(v)}" for k, v in hits.items()) + \
+            ". Move or shrink it into the safe area given in 'This project'."
+
+    def _render_started(self, proc) -> None:
+        self._proc = proc
+        try:
+            from ._version import APP_VERSION as v
+        except ImportError:
+            v = "?"
+        self.emit({"type": "render_log", "line": f"[Manim AI] renderelő elindult (folyamat {proc.pid}, motor v{v})"})
+
+    def _check_cancel(self) -> None:
+        if self._cancel.is_set():
+            raise Cancelled()
+
+    def revert(self, version: int) -> None:
+        self.project.restore_version(version)
+        self._notes.append(f"The user reverted the scene to version {version}. The current code is now:\n"
+                           f"```python\n{self.project.read_code()}\n```")
+        self.emit({"type": "reverted", "version": version,
+                   "video": str(self.project.version_video(version))})
+
+    def note_code_changed_by_user(self) -> None:
+        """Call when the user edited scene.py by hand (e.g. in the app's code editor)."""
+        self._notes.append("The user edited the code by hand. The current code is now:\n"
+                           f"```python\n{self.project.read_code()}\n```")
+
+    def export(self, quality: str = "high_quality") -> None:
+        """Final render of the current code; does not involve the model."""
+        quality = cfg.QUALITY_ALIASES.get(quality, quality)
+        self.emit({"type": "render_start", "quality": quality})
+        name = self.project.export_path(quality)
+        self._cancel.clear()
+        res = render(self.project.scene_file, self.project.media_dir, quality=quality,
+                     timeout=cfg.FINAL_TIMEOUT_S, output_name=name, aspect=self.project.aspect,
+                     on_log=lambda l: self.emit({"type": "render_log", "line": l}),
+                     on_progress=lambda p: self.emit({"type": "render_progress", **p}),
+                     on_start=lambda p: setattr(self, "_proc", p))
+        self._proc = None
+        if self._cancel.is_set():
+            self.emit({"type": "cancelled"})
+            return
+        if res.ok and res.video:
+            dest = self.project.root / "exports" / res.video.name
+            shutil.copy2(res.video, dest)
+            self.emit({"type": "export_done", "video": str(dest), "seconds": round(res.seconds, 1)})
+        else:
+            self.emit({"type": "error", "message": "Final render failed:\n" + res.error_report(30)})
+
+    # --------------------------------------------------------------- internals
+    def _call_model(self, force_text: bool):
+        kwargs = dict(
+            model=self.model,
+            max_tokens=cfg.MAX_TOKENS,
+            system=[{"type": "text", "text": SYSTEM_PROMPT, "cache_control": {"type": "ephemeral"}},
+                    {"type": "text", "text": self._project_block()}],
+            tools=TOOLS,
+            messages=self._prepared_messages(),
+        )
+        if force_text:
+            kwargs["tool_choice"] = {"type": "none"}
+        chars, last = 0, 0.0
+        with self.client.messages.stream(**kwargs) as stream:
+            for event in stream:
+                if self._cancel.is_set():
+                    break
+                if event.type == "content_block_start" and event.content_block.type == "tool_use":
+                    chars = 0
+                    self.emit({"type": "tool_start", "name": event.content_block.name})
+                elif event.type == "content_block_delta" and event.delta.type == "text_delta":
+                    self.emit({"type": "text_delta", "text": event.delta.text})
+                elif event.type == "content_block_delta" and event.delta.type == "input_json_delta":
+                    chars += len(event.delta.partial_json)
+                    now = time.monotonic()
+                    if now - last > 0.5:   # live "writing code: 3.2 kB" feedback
+                        last = now
+                        self.emit({"type": "tool_progress", "chars": chars})
+            if self._cancel.is_set():
+                raise Cancelled()
+            msg = stream.get_final_message()
+        self._account(msg)
+        return msg
+
+    def _prepared_messages(self) -> list[dict]:
+        """Keep images only in the latest message (cost), and mark a cache breakpoint at the end."""
+        msgs = strip_images(self.messages[:-1]) + [copy.deepcopy(self.messages[-1])]
+        last = msgs[-1]["content"]
+        if isinstance(last, list) and last:
+            last[-1] = {**last[-1], "cache_control": {"type": "ephemeral"}}
+        return msgs
+
+    def _run_tool(self, tu: dict, failures: int) -> tuple[bool, dict]:
+        name, args = tu["name"], tu["input"]
+        try:
+            if name == "write_scene":
+                code = args["code"]
+            elif name == "edit_scene":
+                code = _apply_edits(self.project.read_code(), args["edits"])
+            else:
+                raise ToolError(f"Unknown tool {name}")
+            check = check_code(code)
+            if not check.ok:
+                raise ToolError("The code was rejected by the safety check and NOT saved:\n" + check.message())
+        except ToolError as e:
+            self.emit({"type": "render_failed", "error": str(e).splitlines()[0]})
+            return False, _error_result(tu["id"], str(e) + self._budget_note(failures + 1))
+        except (KeyError, TypeError) as e:
+            return False, _error_result(tu["id"], f"Malformed tool input: {e}")
+
+        self.project.write_code(code)
+        self.emit({"type": "render_start", "quality": cfg.PREVIEW_QUALITY})
+        res = render(self.project.scene_file, self.project.media_dir, aspect=self.project.aspect,
+                     on_log=lambda l: self.emit({"type": "render_log", "line": l}),
+                     on_progress=lambda p: self.emit({"type": "render_progress", **p}),
+                     on_start=self._render_started)
+        self._proc = None
+        self._check_cancel()
+
+        if not res.ok:
+            short = (res.error or "").strip().splitlines()[-1:] or ["unknown error"]
+            self.emit({"type": "render_failed", "error": short[0]})
+            return False, _error_result(tu["id"], "Render FAILED. The code was saved, so you can fix it with "
+                                        "edit_scene.\n\n" + res.error_report() + self._budget_note(failures + 1))
+
+        version = self.project.save_version(res.video)
+        frames, duration = sample_frames(res.video)
+        lane_warning = self._check_safe_lanes(frames)
+        self.emit({"type": "render_done", "version": version, "seconds": round(res.seconds, 1),
+                   "duration": round(duration, 1), "video": str(self.project.version_video(version))})
+
+        blocks: list[dict] = [{"type": "text", "text":
+            f"Render OK (version {version}, video length {duration:.1f} s). The user can see this preview now. "
+            f"Below are frames at {', '.join(f'{f.time_s:.1f}s' for f in frames)}. Inspect them for layout or "
+            "math problems; fix anything wrong before replying, otherwise give the user a short summary."
+            + (("\n\nSAFE LANE VIOLATION, must be fixed now with edit_scene: " + lane_warning) if lane_warning else "")}]
+        for f in frames:
+            blocks.append({"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": f.png_b64}})
+        return True, {"type": "tool_result", "tool_use_id": tu["id"], "content": blocks}
+
+    @staticmethod
+    def _budget_note(attempt: int) -> str:
+        left = cfg.MAX_CONSECUTIVE_FAILURES - attempt
+        if left <= 0:
+            return ("\n\nRetry budget used up. Do not call tools again; explain the problem to the user "
+                    "in plain language and suggest how to proceed.")
+        return f"\n\n(Failed attempt {attempt}; {left} automatic retries left.)"
+
+    def _repair_history(self) -> None:
+        """After an API error, make sure no tool_use is left without a tool_result."""
+        if self.messages and self.messages[-1]["role"] == "assistant":
+            pending = [b for b in self.messages[-1]["content"] if b.get("type") == "tool_use"]
+            if pending:
+                self.messages.append({"role": "user", "content": [
+                    _error_result(b["id"], "Interrupted by an error.") for b in pending]})
+
+
+def _apply_edits(original: str, edits: list[dict]) -> str:
+    code = original
+    for i, e in enumerate(edits, 1):
+        old, new = e["old_str"], e["new_str"]
+        count = code.count(old)
+        if count != 1:
+            problem = "was not found" if count == 0 else f"appears {count} times"
+            raise ToolError(f"Edit {i}: old_str {problem}; no edits were applied. Current code:\n"
+                            f"```python\n{original}\n```")
+        code = code.replace(old, new, 1)
+    return code
+
+
+def _error_result(tool_use_id: str, text: str) -> dict:
+    return {"type": "tool_result", "tool_use_id": tool_use_id, "is_error": True,
+            "content": [{"type": "text", "text": text}]}
+
+
+def _serialize(blocks) -> list[dict]:
+    out = []
+    for b in blocks:
+        if b.type == "text" and b.text:
+            out.append({"type": "text", "text": b.text})
+        elif b.type == "tool_use":
+            out.append({"type": "tool_use", "id": b.id, "name": b.name, "input": b.input})
+    return out

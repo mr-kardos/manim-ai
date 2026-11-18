@@ -1,0 +1,159 @@
+"""JSON-lines bridge for the desktop app.
+
+The Tauri app spawns `python -m manim_agent.bridge` and talks over stdin/stdout:
+one JSON object per line in each direction. Long jobs (a chat turn, a final
+render) run on a worker thread, so "cancel" is handled while they run.
+
+Commands (stdin):
+  {"cmd": "list"}
+  {"cmd": "new",    "title": "...", "aspect": "9:16"}   create + open a project (16:9, 9:16, 1:1, 4:3)
+  {"cmd": "set_mode", "mode": "clean"}             explain = full explanation, clean = animation only
+  {"cmd": "get_style"} / {"cmd": "set_style", "style": {...}}   fonts, colours, notation (config.DEFAULT_STYLE)
+  {"cmd": "open",   "project": "id-or-path"}
+  {"cmd": "rename", "title": "..."}
+  {"cmd": "send",   "text": "..."}
+  {"cmd": "export", "quality": "h"}                 l | m | h | p | k
+  {"cmd": "revert", "version": 3}
+  {"cmd": "code",   "version": 3}                   code of a version (omit for current)
+  {"cmd": "code_changed"}                           user edited scene.py by hand
+  {"cmd": "set_model", "model": "claude-opus-5-5"}
+  {"cmd": "cancel"}
+
+Events (stdout): everything Agent.emit produces (text_delta, tool_start,
+render_start, render_log, render_failed, render_done, export_done, reverted,
+cancelled, error, turn_done), plus:
+  {"type": "ready"}, {"type": "busy", "busy": bool},
+  {"type": "projects", "items": [...]}, {"type": "opened", ...}, {"type": "code", ...}
+
+The API key comes from ANTHROPIC_API_KEY, set by the app from the OS keychain.
+"""
+from __future__ import annotations
+
+import json
+import sys
+import threading
+
+from . import config as cfg
+from .agent import Agent
+from .project import Project
+
+_out_lock = threading.Lock()
+
+
+def emit(ev: dict) -> None:
+    line = json.dumps(ev, ensure_ascii=False)
+    with _out_lock:
+        sys.stdout.write(line + "\n")
+        sys.stdout.flush()
+
+
+class Bridge:
+    def __init__(self) -> None:
+        self.agent: Agent | None = None
+        self.model = cfg.MODEL
+        self.worker: threading.Thread | None = None
+
+    @property
+    def busy(self) -> bool:
+        return self.worker is not None and self.worker.is_alive()
+
+    def run_in_background(self, fn, *args) -> None:
+        def job():
+            try:
+                fn(*args)
+            except Exception as e:  # noqa: BLE001
+                emit({"type": "error", "message": f"{type(e).__name__}: {e}"})
+            finally:
+                emit({"type": "busy", "busy": False})
+        emit({"type": "busy", "busy": True})
+        self.worker = threading.Thread(target=job, daemon=True)
+        self.worker.start()
+
+    def opened(self, project: Project) -> None:
+        self.agent = Agent(project, emit, model=self.model)
+        emit({"type": "opened", **project.summary(), "history": self.agent.messages})
+
+    def handle(self, msg: dict) -> None:
+        cmd = msg.get("cmd")
+        if cmd == "cancel":
+            if self.agent:
+                self.agent.cancel()
+            return
+        if cmd == "list":
+            emit({"type": "projects", "items": Project.list_summaries()})
+            return
+        if cmd == "get_style":
+            emit({"type": "style", "style": cfg.load_style(), "aspects": {k: v[2] for k, v in cfg.ASPECTS.items()}})
+            return
+        if cmd == "set_style":
+            emit({"type": "style", "style": cfg.save_style(msg.get("style") or {}),
+                  "aspects": {k: v[2] for k, v in cfg.ASPECTS.items()}})
+            return
+        if cmd == "set_mode":
+            if self.agent:
+                self.agent.set_mode(msg.get("mode", "explain"))
+                emit({"type": "mode", "mode": self.agent.project.mode})
+            return
+        if cmd == "set_model":
+            self.model = msg["model"]
+            if self.agent:
+                self.agent.model = self.model
+            emit({"type": "model", "model": self.model})
+            return
+        if self.busy and cmd in ("send", "export", "revert", "new", "open", "code_changed"):
+            emit({"type": "error", "message": "Még dolgozom az előző kérésen. Várd meg, vagy nyomd meg a Leállítás gombot."})
+            return
+        if cmd == "new":
+            project = Project.create(msg.get("title") or "Névtelen animáció")
+            project.aspect = msg.get("aspect") or "16:9"
+            project.mode = msg.get("mode") or "explain"
+            self.opened(project)
+            emit({"type": "projects", "items": Project.list_summaries()})
+        elif cmd == "open":
+            self.opened(Project.open(msg["project"]))
+        elif self.agent is None:
+            emit({"type": "error", "message": "Nincs megnyitott projekt."})
+        elif cmd == "rename":
+            self.agent.project.title = msg["title"]
+            emit({"type": "projects", "items": Project.list_summaries()})
+        elif cmd == "send":
+            self.run_in_background(self.agent.send, msg["text"])
+        elif cmd == "export":
+            self.run_in_background(self.agent.export, msg.get("quality", "h"))
+        elif cmd == "revert":
+            self.agent.revert(int(msg["version"]))
+        elif cmd == "code":
+            v = msg.get("version")
+            p = self.agent.project
+            path = p.root / "versions" / f"v{int(v):03d}.py" if v else p.scene_file
+            emit({"type": "code", "version": v, "code": path.read_text(encoding="utf-8") if path.exists() else ""})
+        elif cmd == "code_changed":
+            self.agent.note_code_changed_by_user()
+        else:
+            emit({"type": "error", "message": f"Unknown command: {cmd}"})
+
+
+def main() -> None:
+    # line-buffered UTF-8 regardless of the OS console encoding
+    sys.stdout.reconfigure(encoding="utf-8")  # type: ignore[attr-defined]
+    sys.stdin.reconfigure(encoding="utf-8")  # type: ignore[attr-defined]
+    bridge = Bridge()
+    try:
+        from ._version import APP_VERSION as engine_version
+    except ImportError:
+        engine_version = "unknown"
+    emit({"type": "ready", "model": bridge.model, "engine_version": engine_version})
+    for line in sys.stdin:
+        line = line.strip()
+        if not line:
+            continue
+        try:
+            bridge.handle(json.loads(line))
+        except Exception as e:  # never crash the bridge
+            emit({"type": "error", "message": f"{type(e).__name__}: {e}"})
+    if bridge.agent:
+        bridge.agent.cancel()
+
+
+if __name__ == "__main__":
+    main()

@@ -61,6 +61,11 @@
 
       <div class="screen" id="screen">
         <video id="video" controls playsinline hidden></video>
+        <div class="lanes" id="lanes" hidden aria-hidden="true">
+          <div class="lane top"><span>TikTok / Reels felső sáv</span></div>
+          <div class="lane bottom"><span>Leírás, hang – maradjon üresen</span></div>
+          <div class="lane right"></div>
+        </div>
         <div class="empty" id="empty">
           <h2 class="serif">Mit animáljunk?</h2>
           <p>Írd le a témát, adj utasításokat, vagy illessz be egy teljes forgatókönyvet a jobb oldali mezőbe.</p>
@@ -79,6 +84,7 @@
         <span class="label">Változatok</span>
         <div class="chips" id="chips"></div>
         <button class="ghost small" id="btnRevert" hidden>Visszatérés ehhez</button>
+        <label class="lane-toggle" id="laneToggle" hidden><input type="checkbox" id="showLanes" checked /> Biztonsági sávok</label>
       </div>
 
       <div class="export" id="exportBar" hidden>
@@ -106,6 +112,9 @@
       <form class="composer" id="composer">
         <textarea id="input" rows="3" placeholder="Írd le, mit szeretnél látni…"></textarea>
         <div class="composer-row">
+          <label class="mode" title="Bekapcsolva: cím, lépésenkénti magyarázó feliratok, összegzés. Kikapcsolva: csak az animáció, magyarázó szöveg nélkül.">
+            <input type="checkbox" id="modeExplain" checked /><span class="switch"></span>Magyarázó szöveg
+          </label>
           <span class="model" id="modelLabel"></span>
           <button type="button" class="stop" id="btnStop" hidden>Leállítás</button>
           <button type="submit" class="primary" id="btnSend">Küldés</button>
