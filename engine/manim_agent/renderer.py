@@ -55,8 +55,9 @@ def _child_env() -> dict[str, str]:
 
 
 def render(scene_file: Path, media_dir: Path, quality: str = cfg.PREVIEW_QUALITY,
-           timeout: float = cfg.PREVIEW_TIMEOUT_S, output_name: str = "MainScene",
+           timeout: float | None = cfg.PREVIEW_TIMEOUT_S, output_name: str = "MainScene",
            on_log: LogFn | None = None,
+           on_progress: Callable[[dict], None] | None = None,
            on_start: Callable[[subprocess.Popen], None] | None = None) -> RenderResult:
     cmd = [sys.executable, "-m", "manim_agent.render_child", str(scene_file),
            "--media-dir", str(media_dir), "--quality", quality, "--output-name", output_name]
@@ -79,13 +80,21 @@ def render(scene_file: Path, media_dir: Path, quality: str = cfg.PREVIEW_QUALITY
             timed_out.set()
             proc.kill()
 
-    threading.Thread(target=_kill_after_timeout, daemon=True).start()
+    if timeout:   # None = no limit: the user can still press Stop
+        threading.Thread(target=_kill_after_timeout, daemon=True).start()
 
     log: list[str] = []
     payload = None
     assert proc.stdout is not None
     for raw in proc.stdout:
         line = raw.rstrip("\n")
+        if line.startswith("@@PROGRESS "):
+            if on_progress:
+                try:
+                    on_progress(json.loads(line[len("@@PROGRESS "):]))
+                except json.JSONDecodeError:
+                    pass
+            continue
         if line.startswith("@@RESULT "):
             try:
                 payload = json.loads(line[len("@@RESULT "):])

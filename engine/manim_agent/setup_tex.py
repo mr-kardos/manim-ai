@@ -91,25 +91,66 @@ def find_tlmgr(root: Path) -> Path | None:
     return None
 
 
+# A file from each package Manim can't work without: checked after installing, because on
+# Windows tlmgr.bat can report success (exit code 0) even when the install failed.
+REQUIRED_FILES = {
+    "standalone.cls": "standalone", "preview.sty": "preview", "english.ldf": "babel-english",
+    "dsfont.sty": "doublestroke", "amsmath.sty": "amsmath", "amssymb.sty": "amsfonts",
+}
+
+
 def tlmgr(tl: Path, *args: str) -> tuple[int, str]:
-    p = subprocess.run([str(tl), *args], capture_output=True, text=True, encoding="utf-8",
-                       errors="replace", **NO_WINDOW)
-    return p.returncode, (p.stdout or "") + (p.stderr or "")
+    """Runs tlmgr, showing its output in the setup log as it goes."""
+    p = subprocess.Popen([str(tl), *args], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+                         encoding="utf-8", errors="replace", **NO_WINDOW)
+    lines = []
+    assert p.stdout is not None
+    for line in p.stdout:
+        line = line.rstrip()
+        if line:
+            lines.append(line)
+            say(type="log", msg=line)
+    return p.wait(), "\n".join(lines)
+
+
+def missing_files(bin_dir: Path) -> list[str]:
+    """Required files that kpsewhich (TinyTeX's own) can't find, plus dvisvgm if absent."""
+    exe = ".exe" if os.name == "nt" else ""
+    kpse = bin_dir / f"kpsewhich{exe}"
+    missing = []
+    for f in REQUIRED_FILES:
+        r = subprocess.run([str(kpse), f], capture_output=True, text=True, **NO_WINDOW)
+        if not r.stdout.strip():
+            missing.append(f)
+    if not (bin_dir / f"dvisvgm{exe}").exists():
+        missing.append("dvisvgm")
+    return missing
 
 
 def install_packages(tl: Path) -> None:
-    say(type="progress", pct=None, msg="LaTeX-csomagok telepítése (ez eltarthat pár percig)…")
-    code, out = tlmgr(tl, "install", *PACKAGES)
-    if code == 0:
+    if not missing_files(tl.parent):
+        say(type="progress", pct=None, msg="A LaTeX-csomagok már telepítve vannak.")
         return
-    if "older than remote" in out or "tlmgr itself needs to be updated" in out:
-        tlmgr(tl, "update", "--self")
-        code, out = tlmgr(tl, "install", *PACKAGES)
-    if code != 0:  # repository unreachable: try the main CTAN mirror network
-        say(type="progress", pct=None, msg="Másik CTAN-tükör kipróbálása…")
-        code, out = tlmgr(tl, "--repository", FALLBACK_REPO, "install", *PACKAGES)
-    if code != 0:
-        raise RuntimeError("tlmgr install failed:\n" + "\n".join(out.strip().splitlines()[-15:]))
+    say(type="progress", pct=None, msg="LaTeX-csomagok telepítése (ez eltarthat pár percig)…")
+    attempts = [
+        ("install", *PACKAGES),
+        ("update", "--self"),           # needed when TinyTeX is older than the package repository
+        ("install", *PACKAGES),
+        ("--repository", FALLBACK_REPO, "install", *PACKAGES),
+    ]
+    out = ""
+    for i, args in enumerate(attempts):
+        if i == 3:
+            say(type="progress", pct=None, msg="Másik CTAN-tükör kipróbálása…")
+        _, out = tlmgr(tl, *args)
+        if args[0] == "update":
+            continue
+        missing = missing_files(tl.parent)
+        if not missing:
+            return
+        say(type="log", msg="Még hiányzik: " + ", ".join(missing))
+    raise RuntimeError("A LaTeX-csomagok telepítése nem sikerült. Hiányzik: " + ", ".join(missing)
+                       + "\n\nA tlmgr utolsó üzenetei:\n" + "\n".join(out.strip().splitlines()[-15:]))
 
 
 def main() -> None:

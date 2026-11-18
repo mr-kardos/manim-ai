@@ -136,6 +136,11 @@ input:focus, select:focus, textarea:focus { outline: none; border-color: var(--b
 .act.warn::before { background: var(--yellow); }
 .act.err { color: var(--red); } .act.err::before { background: var(--red); }
 .act button { padding: 0 8px; font-size: 12px; }
+.act.live { color: var(--text); }
+.act.live::before { background: var(--blue); animation: pulse 1.4s ease-in-out infinite; }
+.act .clock { margin-left: auto; color: var(--muted); font-variant-numeric: tabular-nums; padding-left: 10px; }
+@keyframes pulse { 50% { opacity: .25; } }
+@media (prefers-reduced-motion: reduce) { .act.live::before { animation: none; } }
 .composer { border-top: 1px solid var(--line); padding: 12px; }
 .composer textarea { width: 100%; resize: none; max-height: 40vh; }
 .composer-row { display: flex; align-items: center; gap: 8px; margin-top: 8px; }

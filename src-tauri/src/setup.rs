@@ -159,6 +159,7 @@ fn install(app: &AppHandle, full: bool) -> Result<(), String> {
         let mut result: Option<Value> = None;
         let outcome = run(cmd, |l| match serde_json::from_str::<Value>(l) {
             Ok(v) if v["type"] == "progress" => report(app, "tex", "running", v["msg"].as_str().map(Into::into), v["pct"].as_f64()),
+            Ok(v) if v["type"] == "log" => report(app, "tex", "log", v["msg"].as_str().map(Into::into), None),
             Ok(v) if v["type"] == "result" => result = Some(v),
             _ => report(app, "tex", "log", Some(l.into()), None),
         });

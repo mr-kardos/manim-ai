@@ -168,27 +168,37 @@ function onEvent(ev) {
     case 'projects': renderProjects(ev.items); break;
     case 'opened': onOpened(ev); break;
     case 'busy': setBusy(ev.busy); break;
-    case 'text_delta': streamText(ev.text); break;
+    case 'text_delta': if (live?.thinking) clearLive(); streamText(ev.text); break;
     case 'tool_start':
       endBubble();
-      activity(ev.name === 'write_scene' ? 'Kód írása…' : 'Kód módosítása…');
+      setLive(ev.name === 'write_scene' ? 'Kód írása' : 'Kód módosítása');
       break;
-    case 'render_start':
+    case 'tool_progress': updateLive(fmtKb(ev.chars)); break;
+    case 'render_start': {
       $('#renderLog').textContent = '';
-      working(ev.quality === 'low_quality' ? 'Előnézet renderelése' : 'Végső videó renderelése');
+      if (live && !live.thinking) clearLive(`${live.base}: kész${live.extra ? ' (' + live.extra + ')' : ''}.`);
+      const label = ev.quality === 'low_quality' ? 'Előnézet renderelése' : 'Végső videó renderelése';
+      setLive(label); working(label);
       break;
-    case 'render_log': onRenderLog(ev.line); break;
+    }
+    case 'render_progress': {
+      const t = progressText(ev);
+      updateLive(t); working(live?.base, t);
+      break;
+    }
+    case 'render_log': appendLog(ev.line); break;
     case 'render_failed':
-      working(null);
+      working(null); clearLive();
       activity('Hiba: ' + ev.error + ' – javítom.', 'warn');
       break;
     case 'render_done':
-      working(null);
-      activity(`v${ev.version} kész – ${fmtSec(ev.duration)} videó, ${fmtSec(ev.seconds)} alatt renderelve.`, 'ok');
+      working(null); clearLive();
+      activity(`v${ev.version} kész – ${fmtSec(ev.duration)} videó, ${fmtDur(ev.seconds)} alatt renderelve.`, 'ok');
       addVersion(ev.version, ev.video);
+      if (state.busy) setLive('Claude átnézi az előnézetet', { thinking: true });
       break;
     case 'export_done':
-      working(null);
+      working(null); clearLive();
       state.exportPath = ev.video;
       $('#exportName').textContent = 'Kész: ' + ev.video.split(/[\\/]/).pop();
       $('#exportResult').hidden = false;
@@ -198,17 +208,17 @@ function onEvent(ev) {
       activity(`Visszatértünk a v${ev.version} változathoz. A következő kérésed ebből indul.`, 'ok');
       showVersion(ev.version, ev.video);
       break;
-    case 'cancelled': working(null); endBubble(); activity('Leállítva.'); break;
+    case 'cancelled': working(null); clearLive(); endBubble(); activity('Leállítva.'); break;
     case 'code': $('#code').textContent = ev.code || '(még nincs kód)'; break;
     case 'error': onError(ev.message); break;
-    case 'turn_done': endBubble(); working(null); break;
+    case 'turn_done': endBubble(); working(null); clearLive(); break;
     case 'stderr': appendLog(ev.line); break;
     case 'exited': if (ev.pid === state.pid) { state.pid = null; engineDown(); } break;
   }
 }
 
 function onError(message) {
-  working(null); endBubble();
+  working(null); endBubble(); clearLive();
   const m = String(message);
   if (/authentication|401|invalid x-api-key/i.test(m)) activity('Az API-kulcs nem működik.', 'err', 'Beállítások', openSettings);
   else if (/credit balance|billing/i.test(m)) activity('Elfogyott az API-egyenleg. Tölts fel a console.anthropic.com oldalon.', 'err');
@@ -217,14 +227,39 @@ function onError(message) {
   appendLog(m);
 }
 
-let animCount = 0;
-function onRenderLog(line) {
-  appendLog(line);
-  if (/Animation \d+ :/.test(line)) {
-    animCount++;
-    const t = $('#workingText');
-    t.textContent = `${t.dataset.base} (${animCount}. lépés)`;
-  }
+/* Live status line: one line at the bottom of the chat that follows the current phase,
+   with a running timer, so a long render never looks like nothing is happening. */
+let live = null;
+function setLive(base, { thinking = false } = {}) {
+  clearLive();
+  const el = document.createElement('div');
+  el.className = 'act live';
+  $('#messages .chat-hint')?.remove();
+  $('#messages').appendChild(el);
+  live = { el, base, extra: '', start: Date.now(), thinking };
+  paintLive(); scrollChat();
+}
+function updateLive(extra) { if (live) { live.extra = extra; paintLive(); } }
+function paintLive() {
+  if (!live) return;
+  live.el.textContent = live.extra ? `${live.base}: ${live.extra}` : `${live.base}…`;
+  const time = document.createElement('span'); time.className = 'clock';
+  time.textContent = fmtClock((Date.now() - live.start) / 1000);
+  live.el.append(time);
+}
+/** Removes the live line, or turns it into a normal finished line. */
+function clearLive(finalText) {
+  if (!live) return;
+  if (finalText) { live.el.className = 'act'; live.el.textContent = finalText; } else live.el.remove();
+  live = null;
+}
+setInterval(paintLive, 1000);
+
+function progressText(p) {
+  if (!p.anim && p.tex) return `${p.tex} képlet fordítva`;
+  const parts = [`${p.anim}. animáció`];
+  if (p.video_s) parts.push(`${fmtSec(p.video_s)} videó kész`);
+  return parts.join(', ');
 }
 function appendLog(line) {
   const log = $('#renderLog');
@@ -338,9 +373,9 @@ function setBusy(busy) {
   if (!busy) working(null);
 }
 
-function working(text) {
+function working(text, extra = '') {
   $('#working').hidden = !text;
-  if (text) { animCount = 0; $('#workingText').dataset.base = text; $('#workingText').textContent = text; }
+  if (text) $('#workingText').textContent = extra ? `${text}: ${extra}` : `${text}…`;
 }
 
 function submit(text) {
@@ -353,6 +388,7 @@ function submit(text) {
   }
   userMsg(text);
   $('#messages').lastChild.scrollIntoView({ block: 'end' });
+  setLive('Claude gondolkodik', { thinking: true });
   send({ cmd: 'send', text });
 }
 
@@ -410,7 +446,7 @@ async function openSettings() {
 }
 
 /* ------------------------------------------------------------------ wiring */
-$('#btnInstall').onclick = () => runInstall(true);
+$('#btnInstall').onclick = () => runInstall(false);   // retry redoes only what is missing; full reinstall is in Settings
 $('#btnSaveKey').onclick = async () => { if (await saveKey($('#keyInput'), $('#keyStatus'))) afterEnv(); };
 $('#keyInput').onkeydown = e => { if (e.key === 'Enter') $('#btnSaveKey').click(); };
 document.addEventListener('click', e => { const a = e.target.closest('[data-link]'); if (a) { e.preventDefault(); openLink(a.dataset.link); } });
@@ -474,5 +510,8 @@ $('#btnRemoveEnv').onclick = async () => {
 };
 
 const fmtSec = s => (s == null ? '?' : (Math.round(s * 10) / 10).toString().replace('.', ',') + ' mp');
+const fmtClock = s => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
+const fmtDur = s => (s == null ? '?' : s < 60 ? fmtSec(s) : `${Math.floor(s / 60)} perc ${Math.round(s % 60)} mp`);
+const fmtKb = n => `${(n / 1024).toFixed(1).replace('.', ',')} kB`;
 
 boot();

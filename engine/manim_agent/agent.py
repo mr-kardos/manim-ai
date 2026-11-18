@@ -8,6 +8,7 @@ from __future__ import annotations
 import copy
 import shutil
 import threading
+import time
 from importlib import resources
 from typing import Any, Callable
 
@@ -26,7 +27,8 @@ TOOLS = [
         "description": (
             "Replace the whole scene file with new code, then render a low-quality preview. "
             "Returns the render error, or still frames from the finished video for you to inspect. "
-            "Use for the first version or a full rewrite."
+            "Use only for the first version, or when the user asks to start over. "
+            "To fix errors or make changes, use edit_scene: rewriting the whole file is slow and costly."
         ),
         "input_schema": {
             "type": "object",
@@ -159,6 +161,7 @@ class Agent:
         res = render(self.project.scene_file, self.project.media_dir, quality=quality,
                      timeout=cfg.FINAL_TIMEOUT_S, output_name=name,
                      on_log=lambda l: self.emit({"type": "render_log", "line": l}),
+                     on_progress=lambda p: self.emit({"type": "render_progress", **p}),
                      on_start=lambda p: setattr(self, "_proc", p))
         self._proc = None
         if self._cancel.is_set():
@@ -182,14 +185,22 @@ class Agent:
         )
         if force_text:
             kwargs["tool_choice"] = {"type": "none"}
+        chars, last = 0, 0.0
         with self.client.messages.stream(**kwargs) as stream:
             for event in stream:
                 if self._cancel.is_set():
                     break
                 if event.type == "content_block_start" and event.content_block.type == "tool_use":
+                    chars = 0
                     self.emit({"type": "tool_start", "name": event.content_block.name})
                 elif event.type == "content_block_delta" and event.delta.type == "text_delta":
                     self.emit({"type": "text_delta", "text": event.delta.text})
+                elif event.type == "content_block_delta" and event.delta.type == "input_json_delta":
+                    chars += len(event.delta.partial_json)
+                    now = time.monotonic()
+                    if now - last > 0.5:   # live "writing code: 3.2 kB" feedback
+                        last = now
+                        self.emit({"type": "tool_progress", "chars": chars})
             if self._cancel.is_set():
                 raise Cancelled()
             return stream.get_final_message()
@@ -224,6 +235,7 @@ class Agent:
         self.emit({"type": "render_start", "quality": cfg.PREVIEW_QUALITY})
         res = render(self.project.scene_file, self.project.media_dir,
                      on_log=lambda l: self.emit({"type": "render_log", "line": l}),
+                     on_progress=lambda p: self.emit({"type": "render_progress", **p}),
                      on_start=lambda p: setattr(self, "_proc", p))
         self._proc = None
         self._check_cancel()

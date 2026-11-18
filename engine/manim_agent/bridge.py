@@ -86,7 +86,7 @@ class Bridge:
                 self.agent.model = self.model
             emit({"type": "model", "model": self.model})
             return
-        if self.busy:
+        if self.busy and cmd in ("send", "export", "revert", "new", "open", "code_changed"):
             emit({"type": "error", "message": "Még dolgozom az előző kérésen. Várd meg, vagy nyomd meg a Leállítás gombot."})
             return
         if cmd == "new":

@@ -4,6 +4,7 @@ python -m manim_agent.selftest --dir <folder>   ->   {"type": "result", "ok": ..
 """
 import argparse
 import json
+import shutil
 from pathlib import Path
 
 from .renderer import render
@@ -26,8 +27,9 @@ def main() -> None:
     scene = d / "scene.py"
     scene.write_text(SCENE, encoding="utf-8")
     res = render(scene, d / "media", timeout=600)
+    used = f"latex: {shutil.which('latex')}\ndvisvgm: {shutil.which('dvisvgm')}\n\n"
     print(json.dumps({"type": "result", "ok": res.ok, "video": str(res.video) if res.video else None,
-                      "error": None if res.ok else res.error_report(25)}, ensure_ascii=False), flush=True)
+                      "error": None if res.ok else used + res.error_report(25)}, ensure_ascii=False), flush=True)
 
 
 if __name__ == "__main__":

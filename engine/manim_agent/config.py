@@ -11,8 +11,10 @@ MAX_CONSECUTIVE_FAILURES = 4     # failed renders before the agent must stop and
 
 # Rendering
 PREVIEW_QUALITY = "low_quality"  # 480p15, fast
-PREVIEW_TIMEOUT_S = 240
-FINAL_TIMEOUT_S = 1800
+# No time limit by default: a slow render is not an error, and treating it as one makes the
+# model rewrite working code (wasting credits). The user can always press Stop.
+PREVIEW_TIMEOUT_S = float(os.environ["MANIM_AGENT_PREVIEW_TIMEOUT"]) if os.environ.get("MANIM_AGENT_PREVIEW_TIMEOUT") else None
+FINAL_TIMEOUT_S = None
 FRAME_SAMPLES = (0.25, 0.5, 0.75, 1.0)  # fractions of the video sent back for visual self-check
 FRAME_MAX_WIDTH = 960
 
