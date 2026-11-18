@@ -1,70 +1,195 @@
 """Runs in a separate process: renders MainScene from a scene file.
 
-Prints plain-text tracebacks (line numbers point into the scene file) and a
+Prints plain-text tracebacks (line numbers point into the scene file), progress lines
+    @@PROGRESS {"phase": ..., "detail": ..., "anim": n, "anims": n|null, "pct": 0-100|null,
+                "video_s": s, "tex": n, "elapsed": s, "phase_s": s}
+(on every change and as a heartbeat every 2 s, so a step that hangs is visible), and a
 final machine-readable line:  @@RESULT {"ok": ..., "video": ..., "error": ...}
+
+Phases: import (loading Manim), build (running scene code between animations),
+tex (compiling a formula), text (laying out text), animate, wait, combine (writing the video).
 """
 import argparse
+import ast
 import json
 import sys
+import threading
+import time
 import traceback
 
 
-def _install_progress_hooks(config) -> None:
-    """Reports progress as  @@PROGRESS {"anim": n, "video_s": s, "tex": n, "elapsed": s}  lines:
-    which animation is being rendered, how many seconds of video are done, and how many
-    formulas LaTeX has compiled. Best effort: if Manim's internals change, rendering still works."""
-    import time
-    state = {"anim": 0, "frames": 0, "tex": 0, "last": 0.0, "t0": time.monotonic()}
-    fps = float(config.frame_rate or 15)
+class Progress:
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.t0 = time.monotonic()
+        self.phase, self.detail, self.phase_t0 = "import", "", self.t0
+        self.anim, self.anims = 0, None
+        self.frames, self.anim_frames, self.anim_total = 0, 0, 0
+        self.tex, self.fps = 0, 15.0
+        self.in_wait = False   # Scene.wait() calls play(Wait()) internally: count it once
+        self.last_emit = 0.0
 
-    def report(force=False):
+    def set(self, phase, detail=""):
+        with self.lock:
+            self.phase, self.detail, self.phase_t0 = phase, detail, time.monotonic()
+        self.emit(force=True)
+
+    def emit(self, force=False):
         now = time.monotonic()
-        if force or now - state["last"] >= 0.7:
-            state["last"] = now
-            print("@@PROGRESS " + json.dumps({"anim": state["anim"], "video_s": round(state["frames"] / fps, 1),
-                                              "tex": state["tex"], "elapsed": round(now - state["t0"])}), flush=True)
+        with self.lock:
+            if not force and now - self.last_emit < 0.7:
+                return
+            self.last_emit = now
+            pct = None
+            if self.phase in ("animate", "wait") and self.anim_total:
+                pct = min(100, round(100 * self.anim_frames / self.anim_total))
+            data = {"phase": self.phase, "detail": self.detail, "anim": self.anim, "anims": self.anims,
+                    "pct": pct, "video_s": round(self.frames / self.fps, 1), "tex": self.tex,
+                    "elapsed": round(now - self.t0), "phase_s": round(now - self.phase_t0)}
+        print("@@PROGRESS " + json.dumps(data, ensure_ascii=False), flush=True)
 
+    def heartbeat(self):
+        while True:
+            time.sleep(2)
+            self.emit(force=True)
+
+
+TEX_WRAPPER = __import__("re").compile(r"\\special\{dvisvgm:raw[^}]*\}")   # Manim's internal markers
+
+
+def short(text, n=40):
+    text = " ".join(str(text).split())
+    return text if len(text) <= n else text[: n - 1] + "…"
+
+
+def count_animations(source):
+    """Number of self.play / self.wait calls, or None when some are inside a loop (unknown total)."""
+    try:
+        tree = ast.parse(source)
+    except SyntaxError:
+        return None
+    total = 0
+    for node in ast.walk(tree):
+        if isinstance(node, (ast.For, ast.While, ast.ListComp, ast.GeneratorExp)):
+            for sub in ast.walk(node):
+                if isinstance(sub, ast.Call) and isinstance(sub.func, ast.Attribute) and sub.func.attr in ("play", "wait"):
+                    return None
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr in ("play", "wait"):
+            total += 1
+    return total or None
+
+
+def animation_names(args):
+    names = []
+    for a in args:
+        n = type(a).__name__
+        names.append(".animate" if n == "_AnimationBuilder" else n)
+    uniq = list(dict.fromkeys(names))
+    return ", ".join(uniq[:3]) + ("…" if len(uniq) > 3 else "")
+
+
+def install_hooks(p: Progress, config) -> None:
+    """Best effort: if Manim's internals change, rendering still works, just with less detail."""
+    p.fps = float(config.frame_rate or 15)
     try:
         from manim import Scene, SceneFileWriter
 
-        def wrap_step(orig):
-            def step(self, *a, **k):
-                state["anim"] += 1
-                report(True)
-                return orig(self, *a, **k)
-            return step
-        Scene.play = wrap_step(Scene.play)
-        Scene.wait = wrap_step(Scene.wait)
+        orig_play = Scene.play
+        def play(self, *args, **kwargs):
+            if p.in_wait:
+                return orig_play(self, *args, **kwargs)
+            run_time = kwargs.get("run_time")
+            if run_time is None:
+                run_time = max([getattr(a, "run_time", 1.0) or 1.0 for a in args] or [1.0])
+            with p.lock:
+                p.anim += 1
+                p.anim_frames, p.anim_total = 0, max(1, round(float(run_time) * p.fps))
+            p.set("animate", animation_names(args))
+            try:
+                return orig_play(self, *args, **kwargs)
+            finally:
+                p.set("build")
+        Scene.play = play
+
+        orig_wait = Scene.wait
+        def wait(self, duration=1.0, *args, **kwargs):
+            with p.lock:
+                p.anim += 1
+                p.anim_frames, p.anim_total = 0, max(1, round(float(duration) * p.fps))
+            p.set("wait", f"{duration:g} mp")
+            p.in_wait = True
+            try:
+                return orig_wait(self, duration, *args, **kwargs)
+            finally:
+                p.in_wait = False
+                p.set("build")
+        Scene.wait = wait
 
         orig_write = SceneFileWriter.write_frame
-        def write_frame(self, pixels, *a, **k):
-            state["frames"] += k.get("repeat", 1)
-            report()
-            return orig_write(self, pixels, *a, **k)
+        def write_frame(self, pixels, *args, **kwargs):
+            n = kwargs.get("repeat", 1)
+            with p.lock:
+                p.frames += n
+                p.anim_frames += n
+            p.emit()
+            return orig_write(self, pixels, *args, **kwargs)
         SceneFileWriter.write_frame = write_frame
 
+        orig_combine = SceneFileWriter.combine_to_movie
+        def combine_to_movie(self, *args, **kwargs):
+            p.set("combine")
+            return orig_combine(self, *args, **kwargs)
+        SceneFileWriter.combine_to_movie = combine_to_movie
+    except Exception:  # noqa: BLE001
+        pass
+
+    try:
         import manim.mobject.text.tex_mobject as tm
         orig_tex = tm.tex_to_svg_file
-        def tex_to_svg_file(*a, **k):
-            state["tex"] += 1
-            report()
-            return orig_tex(*a, **k)
+        def tex_to_svg_file(expression, *args, **kwargs):
+            prev = (p.phase, p.detail)
+            with p.lock:
+                p.tex += 1
+            p.set("tex", short(TEX_WRAPPER.sub("", expression)))
+            try:
+                return orig_tex(expression, *args, **kwargs)
+            finally:
+                p.set(*prev)
         tm.tex_to_svg_file = tex_to_svg_file
-    except Exception:  # noqa: BLE001 - progress is optional
+    except Exception:  # noqa: BLE001
+        pass
+
+    try:
+        import manim.mobject.text.text_mobject as txm
+        for cls in (txm.Text, txm.MarkupText):
+            orig_init = cls.__init__
+            def init(self, text, *args, _orig=orig_init, **kwargs):
+                prev = (p.phase, p.detail)
+                p.set("text", short(text, 30))
+                try:
+                    return _orig(self, text, *args, **kwargs)
+                finally:
+                    p.set(*prev)
+            cls.__init__ = init
+    except Exception:  # noqa: BLE001
         pass
 
 
 def main() -> None:
-    p = argparse.ArgumentParser()
-    p.add_argument("scene_file")
-    p.add_argument("--media-dir", required=True)
-    p.add_argument("--quality", default="low_quality")
-    p.add_argument("--output-name", default="MainScene")
-    a = p.parse_args()
+    ap = argparse.ArgumentParser()
+    ap.add_argument("scene_file")
+    ap.add_argument("--media-dir", required=True)
+    ap.add_argument("--quality", default="low_quality")
+    ap.add_argument("--output-name", default="MainScene")
+    a = ap.parse_args()
+
+    progress = Progress()
+    progress.emit(force=True)
+    threading.Thread(target=progress.heartbeat, daemon=True).start()
 
     result = {"ok": False, "video": None, "error": None}
     try:
-        from manim import config
+        from manim import config  # the first import can take a while (antivirus scans, caches)
 
         config.media_dir = a.media_dir
         config.quality = a.quality
@@ -73,16 +198,18 @@ def main() -> None:
         config.verbosity = "INFO"
         config.disable_caching = False
         config.preview = False
+        config.write_to_movie = True
         import os
         if os.environ.get("MANIM_AGENT_TEX_DIR"):
             config.tex_dir = os.environ["MANIM_AGENT_TEX_DIR"]
-        config.write_to_movie = True
 
-        _install_progress_hooks(config)
+        install_hooks(progress, config)
 
-        namespace = {"__name__": "scene_module"}
         with open(a.scene_file, encoding="utf-8") as f:
             source = f.read()
+        progress.anims = count_animations(source)
+        progress.set("build")
+        namespace = {"__name__": "scene_module"}
         exec(compile(source, a.scene_file, "exec"), namespace)
 
         scene = namespace["MainScene"]()

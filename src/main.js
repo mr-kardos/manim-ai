@@ -179,9 +179,12 @@ function onEvent(ev) {
       if (live && !live.thinking) clearLive(`${live.base}: kész${live.extra ? ' (' + live.extra + ')' : ''}.`);
       const label = ev.quality === 'low_quality' ? 'Előnézet renderelése' : 'Végső videó renderelése';
       setLive(label); working(label);
+      live.render = true; live.signal = Date.now();
+      updateLive('indítás');
       break;
     }
     case 'render_progress': {
+      if (live) live.signal = Date.now();
       const t = progressText(ev);
       updateLive(t); working(live?.base, t);
       break;
@@ -243,6 +246,8 @@ function updateLive(extra) { if (live) { live.extra = extra; paintLive(); } }
 function paintLive() {
   if (!live) return;
   live.el.textContent = live.extra ? `${live.base}: ${live.extra}` : `${live.base}…`;
+  const silent = live.render ? (Date.now() - live.signal) / 1000 : 0;
+  if (silent > 15) live.el.append(` (${fmtClock(silent)} óta nincs jel a renderelőtől – a Renderelési naplóban látszik, mi történt utoljára)`);
   const time = document.createElement('span'); time.className = 'clock';
   time.textContent = fmtClock((Date.now() - live.start) / 1000);
   live.el.append(time);
@@ -255,11 +260,27 @@ function clearLive(finalText) {
 }
 setInterval(paintLive, 1000);
 
+/** One line describing exactly what the renderer is doing (see engine/manim_agent/render_child.py). */
 function progressText(p) {
-  if (!p.anim && p.tex) return `${p.tex} képlet fordítva`;
-  const parts = [`${p.anim}. animáció`];
-  if (p.video_s) parts.push(`${fmtSec(p.video_s)} videó kész`);
-  return parts.join(', ');
+  const n = p.anims ? `${p.anim}/${p.anims}.` : `${p.anim}.`;
+  let t;
+  switch (p.phase) {
+    case 'import': t = 'Manim betöltése'; break;
+    case 'build': t = 'objektumok előkészítése'; break;
+    case 'tex': t = `${p.tex}. képlet fordítása: ${p.detail}`; break;
+    case 'text': t = `szöveg előkészítése: „${p.detail}”`; break;
+    case 'animate': t = `${n} animáció (${p.detail}), ${p.pct ?? 0}%`; break;
+    case 'wait': t = `${n} animáció (várakozás, ${p.detail}), ${p.pct ?? 0}%`; break;
+    case 'combine': t = 'videó összefűzése'; break;
+    default: t = p.phase || 'renderelés';
+  }
+  if (p.anims && (p.phase === 'animate' || p.phase === 'wait')) {
+    const all = Math.min(99, Math.round(100 * ((p.anim - 1) + (p.pct ?? 0) / 100) / p.anims));
+    t += `, összesen kb. ${all}%`;
+  }
+  if (p.video_s && p.phase !== 'import') t += `, ${fmtSec(p.video_s)} videó kész`;
+  if (p.phase_s >= 20) t += ` – ${fmtClock(p.phase_s)} óta ebben a lépésben`;
+  return t;
 }
 function appendLog(line) {
   const log = $('#renderLog');
