@@ -6,7 +6,10 @@ render) run on a worker thread, so "cancel" is handled while they run.
 
 Commands (stdin):
   {"cmd": "list"}
-  {"cmd": "new",    "title": "...", "aspect": "9:16"}   create + open a project (16:9, 9:16, 1:1, 4:3)
+  {"cmd": "new",    "title": "...", "aspect": "9:16", "mode": "explain",
+   "options": {"length": ..., "pace": ..., "theme": ...}}
+                                                   create + open a project (16:9, 9:16, 1:1, 4:3);
+                                                   options from the start screen (config.OPTION_HINTS)
   {"cmd": "set_mode", "mode": "clean"}             explain = full explanation, clean = animation only
   {"cmd": "get_style"} / {"cmd": "set_style", "style": {...}}   fonts, colours, notation (config.DEFAULT_STYLE)
   {"cmd": "open",   "project": "id-or-path"}
@@ -17,11 +20,14 @@ Commands (stdin):
   {"cmd": "code",   "version": 3}                   code of a version (omit for current)
   {"cmd": "code_changed"}                           user edited scene.py by hand
   {"cmd": "set_model", "model": "claude-opus-5-5"}
+  {"cmd": "tweaks"}                                 editable values of the current scene (manual editor)
+  {"cmd": "apply_tweaks", "hash": "...", "changes": [{"id": ..., "value": ...}],
+   "theme": "board", "speed": 1.5}                  apply the user's own edits and re-render; no API call
   {"cmd": "cancel"}
 
 Events (stdout): everything Agent.emit produces (text_delta, tool_start,
 render_start, render_log, render_failed, render_done, export_done, reverted,
-cancelled, error, turn_done), plus:
+cancelled, error, turn_done, manual_done, manual_failed, tweaks), plus:
   {"type": "ready"}, {"type": "busy", "busy": bool},
   {"type": "projects", "items": [...]}, {"type": "opened", ...}, {"type": "code", ...}
 
@@ -69,6 +75,15 @@ class Bridge:
         self.worker = threading.Thread(target=job, daemon=True)
         self.worker.start()
 
+    def _apply_tweaks(self, msg: dict) -> None:
+        from .tweaks import TweakError
+        try:
+            self.agent.apply_manual(msg.get("hash"), msg.get("changes") or [],
+                                    theme=msg.get("theme"), speed=msg.get("speed"))
+        except TweakError as e:
+            emit({"type": "manual_failed", "error": str(e)})
+            emit(self.agent.tweaks())
+
     def opened(self, project: Project) -> None:
         self.agent = Agent(project, emit, model=self.model)
         emit({"type": "opened", **project.summary(), "history": self.agent.messages})
@@ -100,13 +115,14 @@ class Bridge:
                 self.agent.model = self.model
             emit({"type": "model", "model": self.model})
             return
-        if self.busy and cmd in ("send", "export", "revert", "new", "open", "code_changed"):
+        if self.busy and cmd in ("send", "export", "revert", "new", "open", "code_changed", "apply_tweaks"):
             emit({"type": "error", "message": "Még dolgozom az előző kérésen. Várd meg, vagy nyomd meg a Leállítás gombot."})
             return
         if cmd == "new":
             project = Project.create(msg.get("title") or "Névtelen animáció")
             project.aspect = msg.get("aspect") or "16:9"
             project.mode = msg.get("mode") or "explain"
+            project.options = msg.get("options") or {}
             self.opened(project)
             emit({"type": "projects", "items": Project.list_summaries()})
         elif cmd == "open":
@@ -129,6 +145,10 @@ class Bridge:
             emit({"type": "code", "version": v, "code": path.read_text(encoding="utf-8") if path.exists() else ""})
         elif cmd == "code_changed":
             self.agent.note_code_changed_by_user()
+        elif cmd == "tweaks":
+            emit(self.agent.tweaks())
+        elif cmd == "apply_tweaks":
+            self.run_in_background(self._apply_tweaks, msg)
         else:
             emit({"type": "error", "message": f"Unknown command: {cmd}"})
 

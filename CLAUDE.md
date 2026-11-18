@@ -53,6 +53,9 @@ engine/manim_agent/ (Python, bundled as a Tauri resource, installed into the pri
   selftest.py      renders a formula to prove the install works
   config.py        model, PRICES, ASPECTS, SAFE_LANES, MODES, style defaults
   sandbox.py       AST check of generated code (allowed imports only) – a guard rail, not a sandbox
+  tweaks.py        manual editor: finds literal texts/formulas/colours/sizes/timings via AST and patches
+                   only those characters (UTF-8 byte cols → str indexes); Agent.apply_manual re-renders
+                   with no API call and leaves a one-line-per-change note for the model
 scripts/fetch-uv.mjs     downloads uv 0.13.9 into src-tauri/binaries (universal binary on macOS via lipo)
 scripts/sync-version.mjs writes package.json version into engine/manim_agent/_version.py
 ```
@@ -61,6 +64,8 @@ Models: `claude-sonnet-5-5` (default), `claude-opus-5-5`. Manim pinned to 0.22.1
 
 ## Product decisions (keep these)
 
+- Audience is fixed: Hungarian 12th graders preparing for the maths érettségi (system_prompt.md),
+  so there is no audience selector.
 - Hungarian math notation ALWAYS (rules in system_prompt.md): decimal comma (also enforced in code for
   DecimalNumber/axis labels), semicolons in coordinates/intervals, `\mathopen{]}a;\,b\mathclose{[}`,
   tg/ctg/arc tg, lg/ln, ℕ contains 0, Hungarian quotes „…”.
@@ -74,7 +79,15 @@ Models: `claude-sonnet-5-5` (default), `claude-opus-5-5`. Manim pinned to 0.22.1
 - Aspect ratio chosen per project on the start screen (16:9, 9:16, 1:1, 4:3); short side = 8 units.
 - 9:16 safe lanes: top 10 %, bottom 20 %, right 12 % stay empty (TikTok/Reels UI). Model is told the
   safe area; every preview is pixel-checked; player shows an overlay.
-- Mode per project: full explanation vs animation only (switch next to the chat input).
+- Start screen (middle column, before the first message): aspect, explanation mode,
+  length (~15 s to 3-5 min), pace, colour theme, with a live sample. Length/pace become prompt hints
+  (config.OPTION_HINTS); the theme (config.THEMES, mirrored in main.js) overrides the global style
+  per project and is passed to render_child via the MANIM_AGENT_STYLE env var.
+- Mode per project: full explanation vs animation only (start screen; later in the editor's Projekt tab).
+- Manual editor under the preview ("Kézi szerkesztés"): form fields, not code, and zero API tokens.
+  Renders record a timeline (play/wait line + start time, `renders/vNNN.json`) so fields can seek the
+  video. Playback speed is applied at render time (`--speed`), not in the code. A failed manual
+  render restores the previous code, theme and speed.
 - No render timeouts (`PREVIEW_TIMEOUT_S`/`FINAL_TIMEOUT_S` are None unless the
   `MANIM_AGENT_PREVIEW_TIMEOUT` env var is set; README's "timeouts" wording is outdated). A slow render is not an error; timeouts made the model rewrite working code and
   wasted credits. The Stop button is the only limit. The model must fix errors with small edit_scene
@@ -123,3 +136,11 @@ Models: `claude-sonnet-5-5` (default), `claude-opus-5-5`. Manim pinned to 0.22.1
   `on_progress`. Agent logic can be tested with a fake client exposing `messages.stream(...)`.
 - Windows-specific behaviour (pipes, tlmgr.bat, paths) cannot be reproduced on Linux: test on the
   real machine with `npm run tauri dev`.
+- Dev run on Rust 1.100: tauri-build copies `uv.exe` and the `engine/` resource into
+  `src-tauri/target/debug/build/` instead of `target/debug/`, so the app's engine install fails with
+  "nem található a uv" / "A motor másolása nem sikerült". Copy both up one level (installers are fine).
+- The installed app and a dev build share one WebView2 profile (same identifier): close the installed
+  app before `npm run tauri dev`. With `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS="--remote-debugging-port=9222
+  --remote-allow-origins=*"` the dev window can be inspected/driven over CDP.
+- To make the dev app reinstall the engine from the repo, change `app_version` in
+  `%LOCALAPPDATA%\ManimAI\env.json` (UTF-8 without BOM).

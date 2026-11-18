@@ -59,6 +59,80 @@
         <span class="meta" id="projMeta" hidden></span>
       </header>
 
+      <!-- Start screen: everything about the video is chosen here, before the first chat message -->
+      <div class="starter" id="starter" hidden>
+        <div class="starter-intro">
+          <h2 class="serif">Mit animáljunk?</h2>
+          <p>Állítsd be a videót, aztán írd le a témát a jobb oldali mezőbe. A beállítások az első üzenettel együtt indulnak.</p>
+        </div>
+        <div class="starter-grid">
+          <div class="opts">
+            <div class="opt">
+              <span class="opt-label">Képarány</span>
+              <div class="aspects" id="aspects" role="radiogroup" aria-label="Képarány">
+                <button type="button" data-aspect="16:9"><i style="--w:32px;--h:18px"></i>16:9<small>YouTube, prezentáció</small></button>
+                <button type="button" data-aspect="9:16"><i style="--w:14px;--h:25px"></i>9:16<small>Shorts, Reels, TikTok</small></button>
+                <button type="button" data-aspect="1:1"><i style="--w:22px;--h:22px"></i>1:1<small>Instagram</small></button>
+                <button type="button" data-aspect="4:3"><i style="--w:28px;--h:21px"></i>4:3<small>régi kivetítő</small></button>
+              </div>
+            </div>
+            <div class="opt">
+              <span class="opt-label">Tartalom</span>
+              <label class="mode big">
+                <input type="checkbox" id="modeExplain" checked /><span class="switch"></span>
+                <span><b>Magyarázó szöveg</b><small id="modeHint"></small></span>
+              </label>
+            </div>
+            <div class="opt">
+              <span class="opt-label">Hossz</span>
+              <div class="seg" data-opt="length" role="radiogroup" aria-label="Hossz">
+                <button type="button" data-value="">Automatikus</button>
+                <button type="button" data-value="tiny">Nagyon rövid · ~15 mp</button>
+                <button type="button" data-value="short">Rövid · ~30 mp</button>
+                <button type="button" data-value="medium">Közepes · 1–2 perc</button>
+                <button type="button" data-value="long">Hosszú · 3–5 perc</button>
+              </div>
+            </div>
+            <div class="opt">
+              <span class="opt-label">Tempó</span>
+              <div class="seg" data-opt="pace" role="radiogroup" aria-label="Tempó">
+                <button type="button" data-value="calm">Nyugodt</button>
+                <button type="button" data-value="">Normál</button>
+                <button type="button" data-value="fast">Pörgős</button>
+              </div>
+            </div>
+            <div class="opt">
+              <span class="opt-label">Színséma</span>
+              <div class="themes" id="themes" role="radiogroup" aria-label="Színséma"></div>
+            </div>
+          </div>
+          <figure class="mock-wrap">
+            <div class="mock" id="mock" aria-hidden="true">
+              <div class="mock-inner">
+              <div class="mock-title serif" id="mockTitle">A derivált szemléletesen</div>
+              <svg viewBox="0 0 200 130" class="mock-fig">
+                <line x1="10" y1="108" x2="190" y2="108" class="ax" /><line x1="100" y1="4" x2="100" y2="126" class="ax" />
+                <path d="M20,10 Q100,190 180,10" class="c0" />
+                <line x1="100" y1="122.5" x2="180" y2="32.5" class="c1" />
+                <circle cx="140" cy="77.5" r="4.5" class="c2" />
+                <text x="150" y="98" class="lbl">P(2; 4)</text>
+              </svg>
+              <div class="mock-formula serif"><i>m</i> = 1,5</div>
+              <div class="mock-caption" id="mockCaption">Az érintő meredeksége a pontbeli derivált.</div>
+              </div>
+              <div class="lanes" id="mockLanes" hidden>
+                <div class="lane top"></div><div class="lane bottom"></div><div class="lane right"></div>
+              </div>
+            </div>
+            <figcaption class="hint" id="mockCap"></figcaption>
+          </figure>
+        </div>
+        <div class="opt ideas">
+          <span class="opt-label">Ötletek – kattints, és a szöveg a chatbe kerül</span>
+          <div class="examples" id="examples"></div>
+        </div>
+      </div>
+
       <div class="screen" id="screen">
         <video id="video" controls playsinline hidden></video>
         <div class="lanes" id="lanes" hidden aria-hidden="true">
@@ -67,15 +141,8 @@
           <div class="lane right"></div>
         </div>
         <div class="empty" id="empty">
-          <h2 class="serif">Mit animáljunk?</h2>
-          <p>Írd le a témát, adj utasításokat, vagy illessz be egy teljes forgatókönyvet a jobb oldali mezőbe.</p>
-          <div class="aspects" id="aspects" role="radiogroup" aria-label="Képarány">
-            <button type="button" data-aspect="16:9"><i style="--w:32px;--h:18px"></i>16:9<small>YouTube, prezentáció</small></button>
-            <button type="button" data-aspect="9:16"><i style="--w:14px;--h:25px"></i>9:16<small>Shorts, Reels, TikTok</small></button>
-            <button type="button" data-aspect="1:1"><i style="--w:22px;--h:22px"></i>1:1<small>Instagram</small></button>
-            <button type="button" data-aspect="4:3"><i style="--w:28px;--h:21px"></i>4:3<small>régi kivetítő</small></button>
-          </div>
-          <div class="examples" id="examples"></div>
+          <h2 class="serif">Még nincs előnézet</h2>
+          <p>Írd le a jobb oldali mezőben, mit szeretnél látni. Minden kérés után elkészül egy gyors előnézet.</p>
         </div>
         <div class="working" id="working" hidden><span class="spinner"></span><span id="workingText">Renderelés…</span></div>
       </div>
@@ -86,6 +153,22 @@
         <button class="ghost small" id="btnRevert" hidden>Visszatérés ehhez</button>
         <label class="lane-toggle" id="laneToggle" hidden><input type="checkbox" id="showLanes" checked /> Biztonsági sávok</label>
       </div>
+
+      <!-- Manual editor: changes literal values in the scene and re-renders locally, no API call -->
+      <section class="editor" id="editor" hidden>
+        <header class="ed-head">
+          <h3 class="serif">Kézi szerkesztés</h3>
+          <span class="free" title="A kézi módosítások a gépeden renderelődnek, nem hívják a Claude API-t.">API-költség nélkül</span>
+          <nav class="tabs" id="edTabs" role="tablist"></nav>
+        </header>
+        <p class="ed-note" id="edNote" hidden></p>
+        <div class="ed-body" id="edBody"></div>
+        <footer class="ed-foot" id="edFoot" hidden>
+          <span id="edCount"></span>
+          <button type="button" class="ghost small" id="edDiscard">Elvetés</button>
+          <button type="button" class="primary small" id="edApply">Előnézet frissítése</button>
+        </footer>
+      </section>
 
       <div class="export" id="exportBar" hidden>
         <select id="quality">
@@ -112,9 +195,6 @@
       <form class="composer" id="composer">
         <textarea id="input" rows="3" placeholder="Írd le, mit szeretnél látni…"></textarea>
         <div class="composer-row">
-          <label class="mode" title="Bekapcsolva: cím, lépésenkénti magyarázó feliratok, összegzés. Kikapcsolva: csak az animáció, magyarázó szöveg nélkül.">
-            <input type="checkbox" id="modeExplain" checked /><span class="switch"></span>Magyarázó szöveg
-          </label>
           <span class="model" id="modelLabel"></span>
           <button type="button" class="stop" id="btnStop" hidden>Leállítás</button>
           <button type="submit" class="primary" id="btnSend">Küldés</button>

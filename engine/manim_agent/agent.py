@@ -13,6 +13,7 @@ from importlib import resources
 from typing import Any, Callable
 
 from . import config as cfg
+from . import tweaks
 from .project import Project, strip_images
 from .renderer import render, sample_frames
 from .sandbox import check_code
@@ -177,7 +178,11 @@ class Agent:
                 f"y ∈ [{bottom:.1f}, {top:.1f}]. Centre the composition around ({(left + right) / 2:.1f}; "
                 f"{(top + bottom) / 2:.1f}), not ORIGIN. The app checks every preview for content in these lanes.")
         lines += ["", "Mode: " + cfg.MODES.get(self.project.mode, cfg.MODES["explain"])]
-        st = cfg.load_style()
+        opts = self.project.options
+        for key, hints in cfg.OPTION_HINTS.items():
+            if opts.get(key) in hints:
+                lines.append(hints[opts[key]])
+        st = self.style()
         pal = st.get("palette") or []
         lines += ["", "Style chosen by the user (background, default text colour and text font are applied "
                   "automatically; do not override them unless the user asks):",
@@ -193,6 +198,78 @@ class Agent:
         if st.get("notation", "").strip():
             lines.append("- Notation rules (always follow): " + st["notation"].strip())
         return "\n".join(lines)
+
+    def style(self) -> dict:
+        """The style used for this project: Settings plus the project's colour theme."""
+        return cfg.project_style(self.project.theme)
+
+    def _render(self, quality: str = cfg.PREVIEW_QUALITY, **kwargs):
+        """Render the current scene file with the project's canvas, style and speed."""
+        return render(self.project.scene_file, self.project.media_dir, quality=quality,
+                      aspect=self.project.aspect, style=self.style(), speed=self.project.speed,
+                      on_log=lambda l: self.emit({"type": "render_log", "line": l}),
+                      on_progress=lambda p: self.emit({"type": "render_progress", **p}), **kwargs)
+
+    def tweaks(self) -> dict:
+        """Editable values of the current scene for the manual editor (no model involved)."""
+        version = self.project.current_version()
+        timeline = self.project.version_timeline(version) if version else []
+        data = tweaks.extract(self.project.read_code(), timeline)
+        return {"type": "tweaks", "version": version, "theme": self.project.theme,
+                "speed": self.project.speed, **data}
+
+    def apply_manual(self, code_hash: str | None, changes: list[dict], theme: str | None = None,
+                     speed: float | None = None) -> None:
+        """The user's own edits from the editor: patch the literals, re-render, save a version.
+        Uses no API tokens; the model only gets a short note with the next message."""
+        self._cancel.clear()
+        old_code = self.project.read_code()
+        notes: list[str] = []
+        code = old_code
+        if changes:
+            if code_hash and code_hash != tweaks.code_hash(old_code):
+                raise tweaks.TweakError("A kód közben megváltozott. Nyisd meg újra a szerkesztőt.")
+            code, notes = tweaks.apply(old_code, changes)
+            check = check_code(code)
+            if not check.ok:
+                raise tweaks.TweakError("A módosított kód nem ment át a biztonsági ellenőrzésen:\n" + check.message())
+        old_theme, old_speed = self.project.theme, self.project.speed
+        if theme is not None and theme != old_theme:
+            self.project.theme = theme
+        if speed is not None and abs(float(speed) - old_speed) > 1e-6:
+            self.project.speed = float(speed)
+        if code == old_code and (self.project.theme, self.project.speed) == (old_theme, old_speed):
+            self.emit({"type": "manual_done", "changed": False})
+            return
+
+        self.project.write_code(code)
+        self.emit({"type": "render_start", "quality": cfg.PREVIEW_QUALITY, "manual": True})
+        res = self._render(on_start=self._render_started)
+        self._proc = None
+        if self._cancel.is_set() or not res.ok:
+            # put everything back: a manual edit must never leave a broken project behind
+            self.project.write_code(old_code)
+            self.project.theme, self.project.speed = old_theme, old_speed
+            if self._cancel.is_set():
+                self.emit({"type": "cancelled"})
+            else:
+                short = (res.error or "").strip().splitlines()[-1:] or ["ismeretlen hiba"]
+                self.emit({"type": "manual_failed", "error": short[0]})
+            self.emit(self.tweaks())
+            return
+
+        version = self.project.save_version(res.video, res.timeline)
+        duration = sum(e["duration"] for e in res.timeline) or sample_frames(res.video, fractions=())[1]
+        self.emit({"type": "render_done", "version": version, "seconds": round(res.seconds, 1),
+                   "duration": round(duration, 1), "video": str(self.project.version_video(version)),
+                   "manual": True})
+        if notes:
+            self._notes.append(f"The user edited values by hand in the app's editor (version {version}). "
+                               "Keep these changes unless asked otherwise:\n- " + "\n- ".join(notes))
+        if theme is not None and self.project.theme != old_theme:
+            self._notes.append("The user changed the project's colour theme; the new colours are in 'This project'.")
+        self.emit({"type": "manual_done", "changed": True, "version": version})
+        self.emit(self.tweaks())
 
     def set_mode(self, mode: str) -> None:
         if mode == self.project.mode:
@@ -210,7 +287,7 @@ class Agent:
         import base64
         import io
         from PIL import Image
-        bg = cfg.load_style().get("background") or "#000000"
+        bg = self.style().get("background") or "#000000"
         bg_rgb = tuple(int(bg.lstrip("#")[i:i + 2], 16) for i in (0, 2, 4))
         hits: dict[str, list[str]] = {}
         for f in frames:
@@ -263,11 +340,8 @@ class Agent:
         self.emit({"type": "render_start", "quality": quality})
         name = self.project.export_path(quality)
         self._cancel.clear()
-        res = render(self.project.scene_file, self.project.media_dir, quality=quality,
-                     timeout=cfg.FINAL_TIMEOUT_S, output_name=name, aspect=self.project.aspect,
-                     on_log=lambda l: self.emit({"type": "render_log", "line": l}),
-                     on_progress=lambda p: self.emit({"type": "render_progress", **p}),
-                     on_start=lambda p: setattr(self, "_proc", p))
+        res = self._render(quality, timeout=cfg.FINAL_TIMEOUT_S, output_name=name,
+                           on_start=lambda p: setattr(self, "_proc", p))
         self._proc = None
         if self._cancel.is_set():
             self.emit({"type": "cancelled"})
@@ -341,10 +415,7 @@ class Agent:
 
         self.project.write_code(code)
         self.emit({"type": "render_start", "quality": cfg.PREVIEW_QUALITY})
-        res = render(self.project.scene_file, self.project.media_dir, aspect=self.project.aspect,
-                     on_log=lambda l: self.emit({"type": "render_log", "line": l}),
-                     on_progress=lambda p: self.emit({"type": "render_progress", **p}),
-                     on_start=self._render_started)
+        res = self._render(on_start=self._render_started)
         self._proc = None
         self._check_cancel()
 
@@ -354,7 +425,7 @@ class Agent:
             return False, _error_result(tu["id"], "Render FAILED. The code was saved, so you can fix it with "
                                         "edit_scene.\n\n" + res.error_report() + self._budget_note(failures + 1))
 
-        version = self.project.save_version(res.video)
+        version = self.project.save_version(res.video, res.timeline)
         frames, duration = sample_frames(res.video)
         lane_warning = self._check_safe_lanes(frames)
         self.emit({"type": "render_done", "version": version, "seconds": round(res.seconds, 1),

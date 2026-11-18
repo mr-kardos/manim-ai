@@ -113,3 +113,38 @@ MODES = {
               "Show only what belongs to the mathematics itself: the figures, formulas, and labels of "
               "points, axes, angles and quantities. The video will be narrated or explained separately."),
 }
+
+
+# --- Per-project choices made on the start screen -----------------------------------------
+# Colour themes: override the background, text colour and palette of the global style for one
+# project. "settings" keeps the style from Settings. The UI shows the same values (src/main.js).
+THEMES = {
+    "settings": None,
+    "dark": {"background": "#000000", "text_color": "#FFFFFF", "palette": ["#58C4DD", "#F7D96F", "#FC6255"]},
+    "board": {"background": "#1F3A2E", "text_color": "#F2F2EC", "palette": ["#9CDCEB", "#F7D96F", "#FF8080"]},
+    "light": {"background": "#FFFFFF", "text_color": "#1A1E26", "palette": ["#236B8E", "#C78D46", "#CF5044"]},
+    "paper": {"background": "#F5F0E6", "text_color": "#2B2B2B", "palette": ["#236B8E", "#699C52", "#CF5044"]},
+}
+
+# Hints for the model (English, like the rest of the prompt). Missing / "auto" = no instruction.
+# (The audience is fixed: 12th graders preparing for the érettségi; see prompts/system_prompt.md.)
+OPTION_HINTS = {
+    "length": {
+        "tiny": "Target video length: about 10-20 seconds. One single idea, no intro or recap.",
+        "short": "Target video length: about 30-45 seconds.",
+        "medium": "Target video length: about 1-2 minutes.",
+        "long": "Target video length: about 3-5 minutes; structure it into clear sections.",
+    },
+    "pace": {
+        "calm": "Pace: calm. Leave 2-3 s pauses after each step so viewers can follow and read.",
+        "fast": "Pace: brisk, social-media style. Short pauses and quick transitions, but text must stay readable.",
+    },
+}
+OPTION_KEYS = tuple(OPTION_HINTS) + ("theme",)
+
+
+def project_style(theme: str | None) -> dict:
+    """The global style with the project's colour theme applied."""
+    style = load_style()
+    override = THEMES.get(theme or "settings")
+    return {**style, **override} if override else style

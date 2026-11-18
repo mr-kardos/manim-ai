@@ -4,6 +4,7 @@
     scene.py            current working code (may be broken mid-fix)
     versions/v003.py    code of every successful preview render
     renders/v003.mp4    the matching preview video
+    renders/v003.json   its timeline (when each animation starts), for the manual editor
     exports/            final high-quality renders
     history.json        conversation (images stripped)
     media/              manim's working directory (cache, partial files)
@@ -80,6 +81,37 @@ class Project:
         self._set_meta(mode=value if value in cfg.MODES else "explain")
 
     @property
+    def options(self) -> dict:
+        """Start-screen choices: length, pace, theme (see config.OPTION_HINTS / THEMES)."""
+        return dict(self._meta().get("options") or {})
+
+    @options.setter
+    def options(self, value: dict) -> None:
+        clean = {k: str(v) for k, v in (value or {}).items() if k in cfg.OPTION_KEYS and v}
+        self._set_meta(options=clean)
+
+    @property
+    def theme(self) -> str:
+        t = self.options.get("theme") or "settings"
+        return t if t in cfg.THEMES else "settings"
+
+    @theme.setter
+    def theme(self, value: str) -> None:
+        self.options = {**self.options, "theme": value if value in cfg.THEMES else "settings"}
+
+    @property
+    def speed(self) -> float:
+        """Playback speed applied at render time (2 = everything twice as fast). Manual, no model."""
+        try:
+            return min(4.0, max(0.25, float(self._meta().get("speed") or 1)))
+        except (TypeError, ValueError):
+            return 1.0
+
+    @speed.setter
+    def speed(self, value: float) -> None:
+        self._set_meta(speed=min(4.0, max(0.25, float(value))))
+
+    @property
     def cost(self) -> float:
         return float(self._meta().get("cost_usd") or 0)
 
@@ -93,6 +125,7 @@ class Project:
         stamp = max((p.stat().st_mtime for p in self.root.iterdir()), default=0)
         return {"id": self.root.name, "title": self.title, "path": str(self.root), "versions": vs,
                 "aspect": self.aspect, "mode": self.mode, "cost": round(self.cost, 4),
+                "options": self.options, "speed": self.speed,
                 "latest_video": str(self.version_video(vs[-1])) if vs else None, "updated": stamp}
 
     @classmethod
@@ -133,11 +166,28 @@ class Project:
     def versions(self) -> list[int]:
         return sorted(int(p.stem[1:]) for p in (self.root / "versions").glob("v*.py"))
 
-    def save_version(self, video: Path) -> int:
+    def save_version(self, video: Path, timeline: list | None = None) -> int:
         n = (self.versions() or [0])[-1] + 1
         shutil.copy2(self.scene_file, self.root / "versions" / f"v{n:03d}.py")
         shutil.copy2(video, self.root / "renders" / f"v{n:03d}.mp4")
+        (self.root / "renders" / f"v{n:03d}.json").write_text(
+            json.dumps({"timeline": timeline or []}), encoding="utf-8")
         return n
+
+    def version_timeline(self, n: int) -> list:
+        """When each play/wait of version n started in its video (written by render_child)."""
+        try:
+            return json.loads((self.root / "renders" / f"v{n:03d}.json").read_text(encoding="utf-8"))["timeline"]
+        except (OSError, ValueError, KeyError):
+            return []
+
+    def current_version(self) -> int | None:
+        """The newest version whose code is exactly the current scene.py (None if it was changed)."""
+        code = self.read_code()
+        for n in reversed(self.versions()):
+            if (self.root / "versions" / f"v{n:03d}.py").read_text(encoding="utf-8") == code:
+                return n
+        return None
 
     def version_video(self, n: int) -> Path:
         return self.root / "renders" / f"v{n:03d}.mp4"

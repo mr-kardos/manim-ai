@@ -4,7 +4,11 @@ Prints plain-text tracebacks (line numbers point into the scene file), progress 
     @@PROGRESS {"phase": ..., "detail": ..., "anim": n, "anims": n|null, "pct": 0-100|null,
                 "video_s": s, "tex": n, "elapsed": s, "phase_s": s}
 (on every change and as a heartbeat every 2 s, so a step that hangs is visible), and a
-final machine-readable line:  @@RESULT {"ok": ..., "video": ..., "error": ...}
+final machine-readable line:  @@RESULT {"ok": ..., "video": ..., "error": ..., "timeline": [...]}
+
+The timeline lists every play/wait call with its line in the scene file and its start time and
+length in the video, so the app's manual editor can jump to the moment an object appears.
+--speed scales every animation and pause (2 = twice as fast) without touching the code.
 
 Phases: import (loading Manim), build (running scene code between animations),
 tex (compiling a formula), text (laying out text), animate, wait, combine (writing the video).
@@ -28,6 +32,23 @@ class Progress:
         self.tex, self.fps = 0, 15.0
         self.in_wait = False   # Scene.wait() calls play(Wait()) internally: count it once
         self.last_emit = 0.0
+        self.speed = 1.0
+        self.scene_file = None
+        self.timeline, self.t = [], 0.0
+
+    def record(self, kind, duration):
+        line = None
+        f = sys._getframe(2)
+        while f is not None:
+            if f.f_code.co_filename == self.scene_file:
+                line = f.f_lineno
+                break
+            f = f.f_back
+        with self.lock:
+            if len(self.timeline) < 2000:
+                self.timeline.append({"kind": kind, "line": line, "start": round(self.t, 3),
+                                      "duration": round(duration, 3)})
+            self.t += duration
 
     def set(self, phase, detail=""):
         with self.lock:
@@ -88,6 +109,13 @@ def animation_names(args):
     return ", ".join(uniq[:3]) + ("…" if len(uniq) > 3 else "")
 
 
+def run_time_of(anim):
+    rt = getattr(anim, "run_time", None)
+    if rt is None:   # mobject.animate builders keep their arguments in anim_args
+        rt = (getattr(anim, "anim_args", None) or {}).get("run_time", 1.0)
+    return float(rt or 1.0)
+
+
 def install_hooks(p: Progress, config) -> None:
     """Best effort: if Manim's internals change, rendering still works, just with less detail."""
     p.fps = float(config.frame_rate or 15)
@@ -100,7 +128,11 @@ def install_hooks(p: Progress, config) -> None:
                 return orig_play(self, *args, **kwargs)
             run_time = kwargs.get("run_time")
             if run_time is None:
-                run_time = max([getattr(a, "run_time", 1.0) or 1.0 for a in args] or [1.0])
+                run_time = max([run_time_of(a) for a in args] or [1.0])
+            if p.speed != 1.0:
+                run_time = float(run_time) / p.speed
+                kwargs["run_time"] = run_time
+            p.record("play", float(run_time))
             with p.lock:
                 p.anim += 1
                 p.anim_frames, p.anim_total = 0, max(1, round(float(run_time) * p.fps))
@@ -113,6 +145,8 @@ def install_hooks(p: Progress, config) -> None:
 
         orig_wait = Scene.wait
         def wait(self, duration=1.0, *args, **kwargs):
+            duration = float(duration) / p.speed
+            p.record("wait", duration)
             with p.lock:
                 p.anim += 1
                 p.anim_frames, p.anim_total = 0, max(1, round(float(duration) * p.fps))
@@ -176,14 +210,19 @@ def install_hooks(p: Progress, config) -> None:
 
 
 def apply_canvas_and_style(config, aspect: str) -> None:
-    """Aspect ratio from the project, colours and font from the user's style settings."""
+    """Aspect ratio from the project, colours and font from the user's style settings
+    (MANIM_AGENT_STYLE: the project's style with its colour theme, set by renderer.render)."""
+    import os
     from pathlib import Path
     from manim_agent import config as cfg
 
     for k, v in cfg.canvas(aspect, config.pixel_height).items():
         setattr(config, k, v)
 
-    style = cfg.load_style()
+    try:
+        style = json.loads(os.environ["MANIM_AGENT_STYLE"])
+    except (KeyError, ValueError):
+        style = cfg.load_style()
     if style.get("background"):
         config.background_color = style["background"]
     try:
@@ -273,13 +312,16 @@ def main() -> None:
     ap.add_argument("--quality", default="low_quality")
     ap.add_argument("--output-name", default="MainScene")
     ap.add_argument("--aspect", default="16:9")
+    ap.add_argument("--speed", type=float, default=1.0)
     a = ap.parse_args()
 
     progress = Progress()
+    progress.speed = min(4.0, max(0.25, a.speed))
+    progress.scene_file = a.scene_file
     progress.emit(force=True)
     threading.Thread(target=progress.heartbeat, daemon=True).start()
 
-    result = {"ok": False, "video": None, "error": None}
+    result = {"ok": False, "video": None, "error": None, "timeline": []}
     try:
         from manim import config  # the first import can take a while (antivirus scans, caches)
 
@@ -309,6 +351,7 @@ def main() -> None:
         scene.render()
         result["ok"] = True
         result["video"] = str(scene.renderer.file_writer.movie_file_path)
+        result["timeline"] = progress.timeline
     except BaseException:  # noqa: BLE001 - report everything back to the agent
         tb = traceback.format_exc()
         result["error"] = tb

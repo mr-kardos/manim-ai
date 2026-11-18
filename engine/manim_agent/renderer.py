@@ -25,6 +25,7 @@ class RenderResult:
     error: str | None = None
     log_tail: list[str] = field(default_factory=list)
     seconds: float = 0.0
+    timeline: list[dict] = field(default_factory=list)
 
     def error_report(self, max_lines: int = 60) -> str:
         """Compact error text for the model: the traceback plus relevant log lines."""
@@ -56,19 +57,22 @@ def _child_env() -> dict[str, str]:
 
 def render(scene_file: Path, media_dir: Path, quality: str = cfg.PREVIEW_QUALITY,
            timeout: float | None = cfg.PREVIEW_TIMEOUT_S, output_name: str = "MainScene",
-           aspect: str = "16:9",
+           aspect: str = "16:9", style: dict | None = None, speed: float = 1.0,
            on_log: LogFn | None = None,
            on_progress: Callable[[dict], None] | None = None,
            on_start: Callable[[subprocess.Popen], None] | None = None) -> RenderResult:
     cmd = [sys.executable, "-m", "manim_agent.render_child", str(scene_file),
            "--media-dir", str(media_dir), "--quality", quality, "--output-name", output_name,
-           "--aspect", aspect]
+           "--aspect", aspect, "--speed", f"{speed:g}"]
+    env = _child_env()
+    if style is not None:   # the project's style (theme applied); otherwise the child reads style.json
+        env["MANIM_AGENT_STYLE"] = json.dumps(style, ensure_ascii=False)
     start = time.monotonic()
     proc = subprocess.Popen(
         # stdin=DEVNULL is essential on Windows: inheriting the engine's stdin pipe (which the
         # engine is blocked reading) freezes the child at Python startup until the next command.
         cmd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
-        encoding="utf-8", errors="replace", env=_child_env(),
+        encoding="utf-8", errors="replace", env=env,
         cwd=str(scene_file.parent),
         **({"creationflags": subprocess.CREATE_NO_WINDOW} if os.name == "nt" else {}),
     )
@@ -120,7 +124,8 @@ def render(scene_file: Path, media_dir: Path, quality: str = cfg.PREVIEW_QUALITY
     if proc.returncode and proc.returncode < 0 and not payload:
         return RenderResult(False, error="Render stopped.", log_tail=log[-80:], seconds=elapsed)
     if payload and payload.get("ok") and payload.get("video") and Path(payload["video"]).exists():
-        return RenderResult(True, video=Path(payload["video"]), log_tail=log[-80:], seconds=elapsed)
+        return RenderResult(True, video=Path(payload["video"]), log_tail=log[-80:], seconds=elapsed,
+                            timeline=payload.get("timeline") or [])
     err = (payload or {}).get("error") or f"Render process exited with code {proc.returncode}."
     return RenderResult(False, error=err, log_tail=log[-80:], seconds=elapsed)
 

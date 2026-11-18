@@ -12,7 +12,7 @@ const $ = s => document.querySelector(s);
 const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 marked.use({ renderer: { html: t => esc(t.raw ?? t.text ?? '') } });   // never render raw HTML from the model
 
-const LS_MODEL = 'manimai.model', LS_LAST = 'manimai.lastProject', LS_ASPECT = 'manimai.aspect', LS_MODE = 'manimai.mode';
+const LS_MODEL = 'manimai.model', LS_LAST = 'manimai.lastProject', LS_ASPECT = 'manimai.aspect', LS_MODE = 'manimai.mode', LS_OPTS = 'manimai.options';
 const MODELS = { 'claude-sonnet-5-5': 'Claude Sonnet 5.5', 'claude-opus-5-5': 'Claude Opus 5.5' };
 const EXAMPLES = [
   'A derivált mint az érintő meredeksége, egy mozgó ponttal az x² grafikonján',
@@ -20,6 +20,19 @@ const EXAMPLES = [
   'Négyszögjel közelítése Fourier-sorral, tagonként',
   'Az egységkör és a szinuszfüggvény kapcsolata',
 ];
+
+// Colour themes per project; same values as engine config.THEMES. "settings" = the style from Settings.
+const THEMES = {
+  settings: { name: 'Beállítások szerint' },
+  dark: { name: 'Sötét', background: '#000000', text_color: '#FFFFFF', palette: ['#58C4DD', '#F7D96F', '#FC6255'] },
+  board: { name: 'Krétatábla', background: '#1F3A2E', text_color: '#F2F2EC', palette: ['#9CDCEB', '#F7D96F', '#FF8080'] },
+  light: { name: 'Világos', background: '#FFFFFF', text_color: '#1A1E26', palette: ['#236B8E', '#C78D46', '#CF5044'] },
+  paper: { name: 'Papír', background: '#F5F0E6', text_color: '#2B2B2B', palette: ['#236B8E', '#699C52', '#CF5044'] },
+};
+const SPEEDS = [0.5, 0.75, 1, 1.25, 1.5, 2];
+function loadOpts() {   // older versions also stored an audience level; the audience is now fixed
+  try { const o = JSON.parse(localStorage.getItem(LS_OPTS) || '{}') || {}; delete o.level; return o; } catch { return {}; }
+}
 
 const state = {
   model: localStorage.getItem(LS_MODEL) || 'claude-sonnet-5-5',
@@ -32,8 +45,11 @@ const state = {
   exportPath: null,
   newAspect: localStorage.getItem(LS_ASPECT) || '16:9',   // chosen on the empty screen for the next project
   newMode: localStorage.getItem(LS_MODE) || 'explain',     // explain = full explanation, clean = animation only
+  newOpts: loadOpts(),     // start-screen choices for the next project: length, pace, theme
   style: null,
-  pid: null,             // engine process; events from an older one are ignored
+  // manual editor: data = last "tweaks" event; changes = id -> new value; theme/speed = pending project changes
+  ed: { data: null, tab: 'text', changes: new Map(), theme: null, speed: null },
+  pid: null,            // engine process; events from an older one are ignored
   env: null,
 };
 
@@ -168,6 +184,7 @@ function onEvent(ev) {
         activity(`A háttérmotor régi verziója fut (${ev.engine_version || '?'}, az alkalmazás v${APP_VERSION}). Telepítsd újra a környezetet.`, 'err', 'Újratelepítés', () => $('#btnRepair').click());
       }
       send({ cmd: 'list' });
+      send({ cmd: 'get_style' });     // the start screen previews the colours from Settings
       if (state.project) send({ cmd: 'open', project: state.project.path });
       else if (localStorage.getItem(LS_LAST)) send({ cmd: 'open', project: localStorage.getItem(LS_LAST) });
       break;
@@ -183,7 +200,7 @@ function onEvent(ev) {
     case 'render_start': {
       $('#renderLog').textContent = '';
       if (live && !live.thinking) clearLive(`${live.base}: kész${live.extra ? ' (' + live.extra + ')' : ''}.`);
-      const label = ev.quality === 'low_quality' ? 'Előnézet renderelése' : 'Végső videó renderelése';
+      const label = ev.manual ? 'Kézi módosítás renderelése' : ev.quality === 'low_quality' ? 'Előnézet renderelése' : 'Végső videó renderelése';
       setLive(label); working(label);
       live.render = true; live.signal = Date.now();
       updateLive('indítás');
@@ -202,9 +219,9 @@ function onEvent(ev) {
       break;
     case 'render_done':
       working(null); clearLive();
-      activity(`v${ev.version} kész – ${fmtSec(ev.duration)} videó, ${fmtDur(ev.seconds)} alatt renderelve.`, 'ok');
+      activity(`v${ev.version} kész – ${fmtSec(ev.duration)} videó, ${fmtDur(ev.seconds)} alatt renderelve${ev.manual ? ', API-költség nélkül' : ''}.`, 'ok');
       addVersion(ev.version, ev.video);
-      if (state.busy) setLive('Claude átnézi az előnézetet', { thinking: true });
+      if (state.busy && !ev.manual) setLive('Claude átnézi az előnézetet', { thinking: true });
       break;
     case 'export_done':
       working(null); clearLive();
@@ -216,16 +233,32 @@ function onEvent(ev) {
     case 'reverted':
       activity(`Visszatértünk a v${ev.version} változathoz. A következő kérésed ebből indul.`, 'ok');
       showVersion(ev.version, ev.video);
+      send({ cmd: 'tweaks' });
+      break;
+    case 'tweaks':
+      if (state.ed.data?.hash !== ev.hash) edReset();
+      state.ed.data = ev;
+      renderEditor();
+      break;
+    case 'manual_done':
+      if (ev.changed) { edReset(); send({ cmd: 'list' }); }   // refresh the version count in the sidebar
+      else toast('Nincs mit módosítani: minden érték a régi.');
+      renderEditor();
+      break;
+    case 'manual_failed':
+      working(null); clearLive();
+      activity('A kézi módosítás nem sikerült, a projekt változatlan maradt: ' + ev.error, 'err');
       break;
     case 'cancelled': working(null); clearLive(); endBubble(); activity('Leállítva.'); break;
     case 'code': $('#code').textContent = ev.code || '(még nincs kód)'; break;
     case 'usage': onUsage(ev); break;
-    case 'style': state.style = ev.style; fillStyle(ev.style); break;
+    case 'style': state.style = ev.style; fillStyle(ev.style); if (!state.project) renderStarter(); break;
     case 'error': onError(ev.message); break;
     case 'turn_done':
       endBubble(); working(null); clearLive();
       if (ev.turn_cost) activity(`Ez a kérés: ${fmtUsd(ev.turn_cost)}, a projekt eddig összesen: ${fmtUsd(ev.project_cost)}.`, 'cost');
       if (state.project) { state.project.cost = ev.project_cost; showMeta(); }
+      if (state.versions.length) send({ cmd: 'tweaks' });
       break;
     case 'stderr': appendLog(ev.line); break;
     case 'exited': if (ev.pid === state.pid) { state.pid = null; engineDown(); } break;
@@ -320,8 +353,9 @@ function onOpened(p) {
   localStorage.setItem(LS_LAST, p.path);
   document.querySelectorAll('#projects li').forEach(li => li.classList.toggle('active', li.dataset.path === p.path));
   $('#title').value = p.title;
-  $('#modeExplain').checked = (p.mode || 'explain') === 'explain';
   showMeta();
+  state.ed.data = null; edReset();
+  if (p.versions.length) send({ cmd: 'tweaks' });
   $('#messages').innerHTML = '';
   $('#exportResult').hidden = true;
   $('#renderLog').textContent = '';
@@ -406,6 +440,7 @@ function setBusy(busy) {
   $('#btnSend').hidden = busy;
   $('#btnExport').disabled = busy;
   if (!busy) working(null);
+  renderEditor();
 }
 
 function working(text, extra = '') {
@@ -418,7 +453,7 @@ function submit(text) {
   if (!text || state.busy) return;
   if (!state.project) {                 // first message creates the project
     state.pendingFirst = text;
-    send({ cmd: 'new', title: text.split('\n')[0].slice(0, 60), aspect: state.newAspect, mode: state.newMode });
+    send({ cmd: 'new', title: text.split('\n')[0].slice(0, 60), aspect: state.newAspect, mode: state.newMode, options: state.newOpts });
     return;
   }
   userMsg(text);
@@ -429,19 +464,21 @@ function submit(text) {
 
 /* ------------------------------------------------------------------ stage */
 function showEmpty() {
+  const fresh = !state.project;   // no project yet: the start screen with all the video's settings
+  $('#starter').hidden = !fresh;
+  $('#screen').hidden = fresh;
   $('#video').hidden = true; $('#video').removeAttribute('src');
   $('#empty').hidden = false;
-  $('#aspects').hidden = !!state.project;
   $('#lanes').hidden = true; $('#laneToggle').hidden = true;
-  if (!state.project) $('#modeExplain').checked = state.newMode === 'explain';
-  setScreenAspect('16:9');          // the start screen stays wide; videos take the project's shape
-  if (!state.project) showMeta();
-  document.querySelectorAll('#aspects button').forEach(b => b.classList.toggle('on', b.dataset.aspect === state.newAspect));
-  $('#versions').hidden = true; $('#exportBar').hidden = true;
-  $('#drawers').hidden = !state.project;
+  setScreenAspect(state.project?.aspect || '16:9');
+  if (fresh) { showMeta(); renderStarter(); }
+  $('#versions').hidden = true; $('#exportBar').hidden = true; $('#editor').hidden = true;
+  $('#drawers').hidden = fresh;
   $('#code').textContent = '';
   if (!$('#messages').children.length) {
-    $('#messages').innerHTML = '<p class="chat-hint">Írd le lent, mit szeretnél látni. Minden kérés után elkészül egy gyors előnézet, amit aztán finomíthatunk.</p>';
+    $('#messages').innerHTML = fresh
+      ? '<p class="chat-hint">Középen állítsd be a videót, aztán írd le itt, mit szeretnél látni. Minden kérés után elkészül egy gyors előnézet.</p>'
+      : '<p class="chat-hint">Írd le lent, mit szeretnél látni. Minden kérés után elkészül egy gyors előnézet, amit aztán finomíthatunk.</p>';
   }
 }
 
@@ -456,6 +493,7 @@ function showVersion(n, path) {
   const v = $('#video');
   v.src = videoUrl(path || `${state.project.path}/renders/v${String(n).padStart(3, '0')}.mp4`);
   v.hidden = false; $('#empty').hidden = true;
+  $('#starter').hidden = true; $('#screen').hidden = false;
   setScreenAspect(state.project?.aspect);
   const lanes = state.project?.aspect === '9:16';
   $('#laneToggle').hidden = !lanes;
@@ -464,6 +502,7 @@ function showVersion(n, path) {
   $('#versions').hidden = false; $('#exportBar').hidden = false; $('#drawers').hidden = false;
   renderChips();
   if ($('#codeDrawer').open) send({ cmd: 'code', version: n });
+  renderEditor();
 }
 
 function renderChips() {
@@ -502,6 +541,7 @@ $('#btnNew').onclick = () => {
   state.project = null;
   localStorage.removeItem(LS_LAST);
   $('#title').value = ''; $('#messages').innerHTML = ''; state.versions = [];
+  state.ed.data = null; edReset();
   document.querySelectorAll('#projects li').forEach(li => li.classList.remove('active'));
   showEmpty();
   $('#input').focus();
@@ -614,7 +654,7 @@ $('#aspects').onclick = e => {
   if (!b) return;
   state.newAspect = b.dataset.aspect;
   localStorage.setItem(LS_ASPECT, state.newAspect);
-  showEmpty();
+  showMeta(); renderStarter();
 };
 
 const fmtUsd = n => {
@@ -625,16 +665,282 @@ const fmtTok = n => (n >= 1000 ? (n / 1000).toFixed(1).replace('.', ',') + 'k' :
 
 $('#showLanes').onchange = () => { $('#lanes').hidden = !$('#showLanes').checked; };
 $('#modeExplain').onchange = () => {
-  const mode = $('#modeExplain').checked ? 'explain' : 'clean';
-  if (state.project) {
-    state.project.mode = mode;
-    send({ cmd: 'set_mode', mode });
-    activity(mode === 'explain'
-      ? 'Magyarázó mód: a következő módosítástól cím, lépésenkénti feliratok és összegzés is lesz.'
-      : 'Csak animáció mód: a következő módosítástól nem lesz magyarázó szöveg, csak a matematikai jelölések.');
-  } else {
-    state.newMode = mode; localStorage.setItem(LS_MODE, mode);
+  state.newMode = $('#modeExplain').checked ? 'explain' : 'clean';
+  localStorage.setItem(LS_MODE, state.newMode);
+  renderStarter();
+};
+/** Explanation mode of an open project (switch in the editor's Projekt tab); Claude applies it next time. */
+function setProjectMode(mode) {
+  if (!state.project || mode === state.project.mode) return;
+  state.project.mode = mode;
+  send({ cmd: 'set_mode', mode });
+  activity(mode === 'explain'
+    ? 'Magyarázó mód: a következő chat-kéréstől cím, lépésenkénti feliratok és összegzés is lesz.'
+    : 'Csak animáció mód: a következő chat-kéréstől nem lesz magyarázó szöveg, csak a matematikai jelölések.');
+}
+
+/* ------------------------------------------------------------------ start screen */
+function themeColors(key) {
+  const t = THEMES[key];
+  if (t?.background) return t;
+  const st = state.style || {};
+  return { background: st.background || '#000000', text_color: st.text_color || '#FFFFFF',
+           palette: (st.palette && st.palette.length >= 3) ? st.palette : THEMES.dark.palette };
+}
+
+function buildThemes(box, current, onPick) {
+  box.innerHTML = '';
+  for (const [key, t] of Object.entries(THEMES)) {
+    const c = themeColors(key);
+    const b = document.createElement('button');
+    b.type = 'button'; b.className = 'theme' + (key === current ? ' on' : '');
+    b.setAttribute('role', 'radio'); b.setAttribute('aria-checked', String(key === current));
+    b.innerHTML = `<span class="sw" style="background:${esc(c.background)}">` +
+      c.palette.slice(0, 3).map(p => `<i style="background:${esc(p)}"></i>`).join('') +
+      `<b style="color:${esc(c.text_color)}">Aa</b></span>${esc(t.name)}`;
+    b.onclick = () => onPick(key);
+    box.appendChild(b);
   }
+}
+
+function setOpt(key, value) {
+  if (value) state.newOpts[key] = value; else delete state.newOpts[key];
+  localStorage.setItem(LS_OPTS, JSON.stringify(state.newOpts));
+  renderStarter();
+}
+
+function renderStarter() {
+  document.querySelectorAll('#aspects button').forEach(b => b.classList.toggle('on', b.dataset.aspect === state.newAspect));
+  const explain = state.newMode === 'explain';
+  $('#modeExplain').checked = explain;
+  $('#modeHint').textContent = explain
+    ? 'Cím, lépésenkénti feliratok és összegzés a videóban.'
+    : 'Csak az animáció és a matematikai jelölések – ha külön narrálod.';
+  document.querySelectorAll('.starter .seg').forEach(seg => seg.querySelectorAll('button').forEach(b => {
+    const on = (state.newOpts[seg.dataset.opt] || '') === b.dataset.value;
+    b.classList.toggle('on', on); b.setAttribute('aria-checked', String(on));
+  }));
+  const theme = THEMES[state.newOpts.theme] ? state.newOpts.theme : 'settings';
+  buildThemes($('#themes'), theme, key => setOpt('theme', key === 'settings' ? '' : key));
+
+  // live sample of the choices: shape, colours, explanatory text, safe lanes
+  const m = $('#mock'), c = themeColors(theme);
+  m.style.setProperty('--ar', ASPECT_CSS[state.newAspect] || '16 / 9');
+  m.style.setProperty('--bg', c.background); m.style.setProperty('--fg', c.text_color);
+  c.palette.slice(0, 3).forEach((p, i) => m.style.setProperty('--p' + i, p));
+  const tall = state.newAspect === '9:16';
+  m.classList.toggle('tall', tall);
+  $('#mockTitle').hidden = !explain; $('#mockCaption').hidden = !explain;
+  $('#mockLanes').hidden = !tall;
+  $('#mockCap').textContent = `Minta: ${state.newAspect}, ${THEMES[theme].name.toLowerCase()} színek` +
+    (tall ? '. A csíkozott sávokat a TikTok/Reels felülete takarja, oda nem kerül tartalom.' : '.');
+}
+
+document.querySelectorAll('.starter .seg').forEach(seg => {
+  seg.onclick = e => { const b = e.target.closest('button'); if (b) setOpt(seg.dataset.opt, b.dataset.value); };
+});
+
+/* ------------------------------------------------------------------ manual editor
+   Edits the literal values of the current scene (texts, formulas, colours, sizes, timings) and
+   re-renders locally. The engine patches only those characters of the code (tweaks.py), so this
+   costs no API tokens; Claude just gets a one-line note per change with the next chat message. */
+const ED_TABS = [
+  ['text', 'Szövegek', it => it.kind === 'text' || it.kind === 'formula'],
+  ['color', 'Színek', it => it.kind === 'color'],
+  ['number', 'Méretek', it => it.kind === 'number'],
+  ['duration', 'Időzítés', it => it.kind === 'duration'],
+  ['project', 'Projekt', null],
+];
+const ED_EMPTY = {
+  text: 'Ebben a jelenetben nincs közvetlenül szerkeszthető szöveg vagy képlet (pl. mert a kód számolja ki őket). Ilyenkor kérd a chatben.',
+  color: 'A színek itt nincsenek külön megadva, a projekt színsémáját használják (Projekt fül).',
+  number: 'Nincs közvetlenül állítható méret ebben a jelenetben.',
+  duration: 'Nincs külön állítható időzítés. Az egész videó tempója a Projekt fülön állítható.',
+};
+
+function edReset() { state.ed.changes.clear(); state.ed.theme = null; state.ed.speed = null; }
+function edPending() { return state.ed.changes.size + (state.ed.theme != null) + (state.ed.speed != null); }
+function edEditable() {
+  const d = state.ed.data;
+  return !!d && !d.error && !state.busy && d.version != null && d.version === state.viewing;
+}
+
+function renderEditor() {
+  const box = $('#editor');
+  box.hidden = !state.project || !state.versions.length || $('#video').hidden;
+  if (box.hidden) return;
+  const d = state.ed.data;
+  let note = '';
+  if (!d) note = 'Betöltés…';
+  else if (d.error) note = d.error;
+  else if (d.version == null) note = 'A jelenlegi kódhoz nincs kész előnézet (pl. félbemaradt javítás). Kérj javítást a chatben, vagy térj vissza egy változathoz.';
+  else if (state.viewing !== d.version) note = `Most a v${state.viewing} változatot nézed, a szerkesztő a v${d.version} változatot módosítja. Válts a v${d.version} változatra, vagy a „Visszatérés ehhez” gombbal folytasd ebből.`;
+  else if (state.busy) note = 'Amíg Claude vagy a renderelő dolgozik, a szerkesztés szünetel.';
+  $('#edNote').hidden = !note; $('#edNote').textContent = note;
+
+  const body = $('#edBody');
+  body.innerHTML = '';
+  body.classList.toggle('locked', !edEditable());
+  if (state.ed.tab === 'project') renderProjectTab(body);
+  else {
+    const list = (d?.items || []).filter(ED_TABS.find(t => t[0] === state.ed.tab)[2]);
+    if (d && !list.length) body.innerHTML = `<p class="hint">${esc(ED_EMPTY[state.ed.tab])}</p>`;
+    for (let i = 0; i < list.length;) {      // the parts of one split formula share a row
+      let j = i + 1;
+      if (list[i].group) while (j < list.length && list[j].group === list[i].group) j++;
+      body.appendChild(edRow(list.slice(i, j)));
+      i = j;
+    }
+  }
+  edTouched();
+}
+
+/** Tabs (with counts and a dot for pending changes) and the apply bar; cheap, keeps input focus. */
+function edTouched() {
+  const items = state.ed.data?.items || [];
+  const tabs = $('#edTabs');
+  tabs.innerHTML = '';
+  for (const [key, label, f] of ED_TABS) {
+    const mine = f ? items.filter(f) : [];
+    const changed = f ? mine.some(it => state.ed.changes.has(it.id)) : (state.ed.theme != null || state.ed.speed != null);
+    const b = document.createElement('button');
+    b.type = 'button'; b.setAttribute('role', 'tab'); b.setAttribute('aria-selected', String(state.ed.tab === key));
+    b.className = 'tab' + (state.ed.tab === key ? ' on' : '');
+    const rows = new Set(mine.map(it => it.group || it.id)).size;   // a split formula is one row
+    b.innerHTML = esc(label) + (f ? ` <small>${rows}</small>` : '') + (changed ? ' <i class="dot"></i>' : '');
+    b.onclick = () => { state.ed.tab = key; renderEditor(); };
+    tabs.appendChild(b);
+  }
+  const n = edPending();
+  $('#edFoot').hidden = !n;
+  $('#edCount').textContent = `${n} módosítás vár`;
+  $('#edApply').disabled = !edEditable();
+}
+
+function edRow(group) {
+  const it = group[0];
+  const row = document.createElement('div');
+  row.className = 'ed-row' + (group.some(g => state.ed.changes.has(g.id)) ? ' changed' : '');
+  const lab = document.createElement('div');
+  lab.className = 'ed-label';
+  let title = group.length > 1 ? it.label.replace(/ \(.*\)$/, '') : it.label, sub = it.context;
+  if (it.kind === 'duration') { title = it.action === 'wait' ? 'Szünet' : 'Animáció'; sub = it.action === 'wait' ? '' : it.label; }
+  lab.innerHTML = `<b>${esc(title)}</b><small>${sub ? esc(sub) + ' · ' : ''}${it.line}. sor</small>`;
+  const inputs = document.createElement('div');
+  inputs.className = 'ed-input' + (group.length > 1 ? ' parts' : '');
+  for (const g of group) inputs.appendChild(edInput(g, row, group));
+  row.append(lab, inputs);
+  if (it.t != null) {
+    const b = document.createElement('button');
+    b.type = 'button'; b.className = 'ghost small seek';
+    b.textContent = '▶ ' + fmtSec(it.t);
+    b.title = 'Ugrás ehhez a ponthoz a videóban';
+    b.onclick = () => seek(it.t);
+    row.append(b);
+  } else row.append(document.createElement('span'));
+  return row;
+}
+
+function edInput(it, row, group) {
+  const cur = state.ed.changes.has(it.id) ? state.ed.changes.get(it.id) : it.value;
+  let el, focusEl;
+  if (it.kind === 'text' || it.kind === 'formula') {
+    const long = String(it.value).length > 48 || String(it.value).includes('\n');
+    el = focusEl = document.createElement(long ? 'textarea' : 'input');
+    if (long) el.rows = Math.min(4, String(it.value).split('\n').length + 1);
+    el.value = cur;
+    el.spellcheck = it.kind === 'text';
+    if (it.kind === 'formula') { el.classList.add('tex'); el.title = 'LaTeX-képlet, pl. \\frac{a}{b}, x^2, \\sqrt{x}'; }
+    el.oninput = () => edSet(it, el.value, row, group);
+  } else if (it.kind === 'color') {
+    el = document.createElement('span'); el.className = 'color';
+    const c = focusEl = document.createElement('input');
+    c.type = 'color'; c.value = String(cur).toLowerCase();
+    const hex = document.createElement('code'); hex.textContent = String(cur).toUpperCase();
+    c.oninput = () => { hex.textContent = c.value.toUpperCase(); edSet(it, c.value.toUpperCase(), row, group); };
+    el.append(c, hex);
+  } else {
+    el = document.createElement('span'); el.className = 'num';
+    const n = focusEl = document.createElement('input');
+    n.type = 'number'; n.step = it.step; n.min = it.min; n.max = it.max;
+    n.value = cur ?? '';
+    if (it.kind === 'duration') {
+      n.placeholder = it.actual != null ? String(it.actual) : (it.action === 'wait' ? '1' : 'alap');
+      n.title = 'Másodperc. Üresen hagyva marad az eredeti hossz.';
+    }
+    n.oninput = () => edSet(it, n.value === '' ? null : Number(n.value), row, group);
+    el.append(n);
+    if (it.kind === 'duration') el.append(Object.assign(document.createElement('small'), { textContent: 'mp' }));
+  }
+  focusEl.addEventListener('focus', () => { if (it.t != null) seek(it.t); });   // show the moment being edited
+  return el;
+}
+
+function edSet(it, value, row, group) {
+  let same;
+  if (it.kind === 'color') same = String(value).toUpperCase() === String(it.value).toUpperCase();
+  else if (it.kind === 'number' || it.kind === 'duration') same = value == null || Number.isNaN(value) || Number(value) === Number(it.value);
+  else same = value === it.value;
+  if (same) state.ed.changes.delete(it.id); else state.ed.changes.set(it.id, value);
+  row.classList.toggle('changed', group.some(g => state.ed.changes.has(g.id)));
+  edTouched();
+}
+
+function renderProjectTab(body) {
+  const d = state.ed.data || {};
+  const row = (title, sub, control, free = false) => {
+    const r = document.createElement('div');
+    r.className = 'ed-row wrap' + (free ? ' free-row' : '');
+    r.innerHTML = `<div class="ed-label"><b>${esc(title)}</b><small>${esc(sub)}</small></div>`;
+    const c = document.createElement('div'); c.className = 'ed-input'; c.append(control);
+    r.append(c, document.createElement('span'));
+    body.appendChild(r);
+    return r;
+  };
+  // explanation mode needs Claude, so it applies with the next chat message
+  const mode = document.createElement('label');
+  mode.className = 'mode';
+  mode.innerHTML = '<input type="checkbox" /><span class="switch"></span><span>Cím, feliratok, összegzés</span>';
+  const cb = mode.querySelector('input');
+  cb.checked = (state.project?.mode || 'explain') === 'explain';
+  cb.disabled = state.busy;
+  cb.onchange = () => setProjectMode(cb.checked ? 'explain' : 'clean');
+  row('Magyarázó szöveg', 'Claude a következő chat-kérésnél alakítja át (ez már API-hívás).', mode, true);
+
+  const theme = state.ed.theme ?? d.theme ?? 'settings';
+  const themes = document.createElement('div'); themes.className = 'themes compact';
+  buildThemes(themes, theme, key => { state.ed.theme = key === d.theme ? null : key; renderEditor(); });
+  row('Színséma', 'Háttér, szöveg és fő színek – azonnal, API nélkül.', themes).classList.toggle('changed', state.ed.theme != null);
+
+  const speed = state.ed.speed ?? d.speed ?? 1;
+  const seg = document.createElement('div'); seg.className = 'seg';
+  for (const v of SPEEDS) {
+    const b = document.createElement('button');
+    b.type = 'button'; b.textContent = String(v).replace('.', ',') + '×';
+    b.className = Math.abs(v - speed) < 1e-6 ? 'on' : '';
+    b.onclick = () => { state.ed.speed = Math.abs(v - (d.speed ?? 1)) < 1e-6 ? null : v; renderEditor(); };
+    seg.append(b);
+  }
+  row('Lejátszási sebesség', 'Minden animáció és szünet gyorsabb vagy lassabb lesz.', seg).classList.toggle('changed', state.ed.speed != null);
+}
+
+function seek(t) {
+  const v = $('#video');
+  if (v.hidden || !Number.isFinite(t)) return;
+  v.pause();
+  v.currentTime = Math.max(0, t - 0.04);
+}
+
+$('#edDiscard').onclick = () => { edReset(); renderEditor(); };
+$('#edApply').onclick = () => {
+  const d = state.ed.data;
+  if (!edEditable() || !edPending()) return;
+  send({
+    cmd: 'apply_tweaks', hash: d.hash,
+    changes: [...state.ed.changes].map(([id, value]) => ({ id, value })),
+    theme: state.ed.theme ?? undefined, speed: state.ed.speed ?? undefined,
+  });
+  activity(`Kézi módosítás: ${edPending()} változtatás, renderelés a gépeden, API-hívás nélkül.`);
 };
 
 boot();

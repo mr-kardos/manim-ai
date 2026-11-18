@@ -1,0 +1,345 @@
+"""Manual edits without the model (no API tokens).
+
+`extract(code)` finds the literal values in a scene that a user may want to adjust: texts,
+formulas, colours, sizes and timings. `apply(code, changes)` writes new values back. Positions come
+from the AST, and only the literal's own characters are replaced (or a `run_time=` is inserted),
+so every other byte of the code stays identical and the model can keep editing it afterwards.
+"""
+from __future__ import annotations
+
+import ast
+import hashlib
+import math
+import re
+
+TEXT_CLASSES = {"Text": "Szöveg", "MarkupText": "Szöveg", "Paragraph": "Bekezdés", "Title": "Cím",
+                "BulletedList": "Felsorolás"}
+FORMULA_CLASSES = {"MathTex": "Képlet", "SingleStringMathTex": "Képlet", "Tex": "LaTeX-szöveg"}
+COLOR_KWARGS = {"color": "szín", "fill_color": "kitöltés", "stroke_color": "vonal", "dot_color": "pont"}
+COLOR_METHODS = {"set_color": 0, "set_fill": 0, "set_stroke": 0, "set_color_by_tex": 1}
+# name: (label, step, min, max)
+NUMBER_KWARGS = {
+    "font_size": ("betűméret", 1, 6, 200),
+    "stroke_width": ("vonalvastagság", 0.5, 0, 40),
+    "buff": ("távolság", 0.05, 0, 5),
+    "radius": ("sugár", 0.05, 0.01, 10),
+    "fill_opacity": ("kitöltés fedése", 0.05, 0, 1),
+    "opacity": ("fedés", 0.05, 0, 1),
+}
+SCALE = ("nagyítás", 0.05, 0.05, 10)
+DURATION = (0.05, 0, 120)   # step, min, max (seconds)
+
+# Manim CE's named colours (manim.utils.color.manim_colors), so the editor can show them.
+_SHADES = {
+    "BLUE": ("#C7E9F1", "#9CDCEB", "#58C4DD", "#29ABCA", "#236B8E"),
+    "TEAL": ("#ACEAD7", "#76DDC0", "#5CD0B3", "#55C1A7", "#49A88F"),
+    "GREEN": ("#C9E2AE", "#A6CF8C", "#83C167", "#77B05D", "#699C52"),
+    "YELLOW": ("#FFF1B6", "#FFEA94", "#F7D96F", "#F4D345", "#E8C11C"),
+    "GOLD": ("#F7C797", "#F9B775", "#F0AC5F", "#E1A158", "#C78D46"),
+    "RED": ("#F7A1A3", "#FF8080", "#FC6255", "#E65A4C", "#CF5044"),
+    "MAROON": ("#ECABC1", "#EC92AB", "#C55F73", "#A24D61", "#94424F"),
+    "PURPLE": ("#CAA3E8", "#B189C6", "#9A72AC", "#715582", "#644172"),
+    "GRAY": ("#DDDDDD", "#BBBBBB", "#888888", "#444444", "#222222"),
+}
+MANIM_COLORS = {"WHITE": "#FFFFFF", "BLACK": "#000000", "PINK": "#D147BD", "LIGHT_PINK": "#DC75CD",
+                "ORANGE": "#FF862F", "LIGHT_BROWN": "#CD853F", "DARK_BROWN": "#8B4513",
+                "GRAY_BROWN": "#736357", "GREY_BROWN": "#736357", "PURE_RED": "#FF0000",
+                "PURE_GREEN": "#00FF00", "PURE_BLUE": "#0000FF", "LIGHT_GRAY": "#BBBBBB",
+                "LIGHTER_GRAY": "#DDDDDD", "DARK_GRAY": "#444444", "DARKER_GRAY": "#222222"}
+for _name, _vals in _SHADES.items():
+    for _letter, _hex in zip("ABCDE", _vals):
+        MANIM_COLORS[f"{_name}_{_letter}"] = _hex
+    MANIM_COLORS[_name] = _vals[2]
+for _k in [k for k in MANIM_COLORS if "GRAY" in k]:
+    MANIM_COLORS[_k.replace("GRAY", "GREY")] = MANIM_COLORS[_k]
+
+_HEX = re.compile(r"^#?([0-9a-fA-F]{6})$")
+
+
+class TweakError(Exception):
+    """A change that cannot be applied (code changed meanwhile, bad value)."""
+
+
+def code_hash(code: str) -> str:
+    return hashlib.sha1(code.encode("utf-8")).hexdigest()[:12]
+
+
+class _Source:
+    """Converts AST positions (line, UTF-8 byte column) into indexes of the str."""
+
+    def __init__(self, code: str):
+        self.lines = re.findall(r"[^\n]*\n|[^\n]+$", code)
+        self.starts = [0]
+        for line in self.lines:
+            self.starts.append(self.starts[-1] + len(line))
+
+    def idx(self, lineno: int, col: int) -> int:
+        line = self.lines[lineno - 1] if lineno - 1 < len(self.lines) else ""
+        return self.starts[lineno - 1] + len(line.encode("utf-8")[:col].decode("utf-8", "ignore"))
+
+    def span(self, node: ast.AST) -> tuple[int, int]:
+        return self.idx(node.lineno, node.col_offset), self.idx(node.end_lineno, node.end_col_offset)
+
+
+def _call_name(node: ast.Call) -> str | None:
+    f = node.func
+    if isinstance(f, ast.Name):
+        return f.id
+    if isinstance(f, ast.Attribute):
+        return f.attr
+    return None
+
+
+def _number(node: ast.AST) -> float | None:
+    if isinstance(node, ast.Constant) and type(node.value) in (int, float):
+        return float(node.value)
+    if isinstance(node, ast.UnaryOp) and isinstance(node.op, (ast.USub, ast.UAdd)):
+        v = _number(node.operand)
+        return None if v is None else (-v if isinstance(node.op, ast.USub) else v)
+    return None
+
+
+def _color(node: ast.AST) -> tuple[str, str] | None:
+    """(hex, style) of a literal colour, style = 'name' | 'str' | 'call'."""
+    if isinstance(node, ast.Name) and node.id in MANIM_COLORS:
+        return MANIM_COLORS[node.id], "name"
+    if isinstance(node, ast.Constant) and isinstance(node.value, str):
+        m = _HEX.match(node.value)
+        return ("#" + m.group(1).upper(), "str") if m else None
+    if isinstance(node, ast.Call) and _call_name(node) in ("ManimColor", "from_hex") and node.args:
+        inner = _color(node.args[0])
+        return (inner[0], "call") if inner else None
+    return None
+
+
+def _short(text: str, n: int = 60) -> str:
+    text = " ".join(text.split())
+    return text if len(text) <= n else text[: n - 1] + "…"
+
+
+class _Extractor:
+    def __init__(self, code: str):
+        self.code = code
+        self.src = _Source(code)
+        self.tree = ast.parse(code)
+        self.parents: dict[ast.AST, ast.AST] = {}
+        for node in ast.walk(self.tree):
+            for child in ast.iter_child_nodes(node):
+                self.parents[child] = node
+        self.items: list[dict] = []
+
+    def seg(self, node: ast.AST) -> str:
+        a, b = self.src.span(node)
+        return self.code[a:b]
+
+    def owner(self, node: ast.AST) -> str:
+        """The variable the expression ends up in (`title = Text(...)...`), or the statement itself."""
+        n = node
+        while n in self.parents:
+            p = self.parents[n]
+            if isinstance(p, (ast.Assign, ast.AnnAssign)):
+                target = p.targets[0] if isinstance(p, ast.Assign) else p.target
+                return _short(self.seg(target), 30)
+            if isinstance(p, ast.stmt):
+                return _short(self.seg(p).splitlines()[0], 50)
+            n = p
+        return ""
+
+    def add(self, kind: str, node: ast.AST, value, label: str, *, fmt: str, start: int | None = None,
+            end: int | None = None, group: str | None = None, **extra) -> None:
+        if start is None:
+            start, end = self.src.span(node)
+        self.items.append({
+            "id": f"{kind}:{node.lineno}:{node.col_offset}:{len(self.items)}",
+            "kind": kind, "line": node.lineno, "label": label, "context": self.owner(node),
+            "value": value, "group": group, "_start": start, "_end": end, "_fmt": fmt, **extra})
+
+    def run(self) -> list[dict]:
+        for node in ast.walk(self.tree):
+            if isinstance(node, ast.Call):
+                self.call(node)
+        self.items.sort(key=lambda i: (i["_start"], i["_end"]))
+        return self.items
+
+    def call(self, node: ast.Call) -> None:
+        name = _call_name(node)
+        method = isinstance(node.func, ast.Attribute)
+        group = f"g{node.lineno}:{node.col_offset}"
+
+        # texts and formulas: every string literal among the positional arguments
+        if name in TEXT_CLASSES or name in FORMULA_CLASSES:
+            strings = [a for a in node.args if isinstance(a, ast.Constant) and isinstance(a.value, str)]
+            kind = "text" if name in TEXT_CLASSES else "formula"
+            label = TEXT_CLASSES.get(name) or FORMULA_CLASSES[name]
+            for i, a in enumerate(strings):
+                part = f" ({i + 1}/{len(strings)}. rész)" if len(strings) > 1 and kind == "formula" else ""
+                self.add(kind, a, a.value, label + part, fmt="tex" if kind == "formula" else "str",
+                         group=group if len(strings) > 1 else None)
+
+        # colours given as keyword arguments or to set_color & co.
+        for kw in node.keywords:
+            if kw.arg in COLOR_KWARGS:
+                c = _color(kw.value)
+                if c:
+                    self.add("color", kw.value, c[0], COLOR_KWARGS[kw.arg], fmt="color_" + c[1])
+        if method and name in COLOR_METHODS and len(node.args) > COLOR_METHODS[name]:
+            arg = node.args[COLOR_METHODS[name]]
+            c = _color(arg)
+            if c:
+                self.add("color", arg, c[0], "szín", fmt="color_" + c[1])
+
+        # sizes
+        for kw in node.keywords:
+            if kw.arg in NUMBER_KWARGS and _number(kw.value) is not None:
+                label, step, lo, hi = NUMBER_KWARGS[kw.arg]
+                self.add("number", kw.value, _number(kw.value), label, fmt="num", step=step, min=lo, max=hi)
+        if method and name == "scale" and node.args and _number(node.args[0]) is not None:
+            label, step, lo, hi = SCALE
+            self.add("number", node.args[0], _number(node.args[0]), label, fmt="num", step=step, min=lo, max=hi)
+
+        # timing: self.play(..., run_time=x) and self.wait(x)
+        if method and name in ("play", "wait"):
+            self.timing(node, name)
+
+    def timing(self, node: ast.Call, name: str) -> None:
+        step, lo, hi = DURATION
+        key = "run_time" if name == "play" else "duration"
+        if name == "play":
+            label = _short(", ".join(self.seg(a) for a in node.args), 70) or "animáció"
+        else:
+            label = "várakozás"
+        literal = next((kw.value for kw in node.keywords if kw.arg == key), None)
+        if literal is None and name == "wait" and node.args:
+            literal = node.args[0]
+        if literal is not None:
+            v = _number(literal)
+            if v is not None:
+                a, b = self.src.span(literal)
+                self.add("duration", node, v, label, fmt="num", start=a, end=b, step=step, min=lo, max=hi,
+                         action=name)
+            return
+        if any(kw.arg in (None, key) for kw in node.keywords):   # **kwargs or a non-literal value
+            return
+        # no duration given: inserting one is allowed
+        last = (node.args + node.keywords)[-1] if (node.args or node.keywords) else None
+        if last is not None:
+            pos = self.src.idx(last.end_lineno, last.end_col_offset)
+            fmt = "insert_kw:" + key
+        else:
+            pos = self.src.idx(node.end_lineno, node.end_col_offset) - 1   # just before ")"
+            fmt = "insert_arg"
+        self.add("duration", node, None, label, fmt=fmt, start=pos, end=pos, step=step, min=lo, max=hi,
+                 action=name)
+
+
+def _items(code: str) -> list[dict]:
+    return _Extractor(code).run()
+
+
+def extract(code: str, timeline: list[dict] | None = None) -> dict:
+    """Editable values of a scene, for the UI (private `_` keys removed)."""
+    try:
+        items = _items(code)
+    except SyntaxError as e:
+        return {"hash": code_hash(code), "items": [], "error": f"A kód most nem értelmezhető ({e.msg}, {e.lineno}. sor)."}
+    out = []
+    for it in items:
+        pub = {k: v for k, v in it.items() if not k.startswith("_")}
+        pub["t"], pub["actual"] = _time_of(it, timeline or [])
+        out.append(pub)
+    return {"hash": code_hash(code), "items": out, "error": None}
+
+
+def _time_of(item: dict, timeline: list[dict]) -> tuple[float | None, float | None]:
+    """When the item shows up in the video, from the render's timeline: the end of the first
+    animation at or after the item's line (start of its own step for timings)."""
+    entries = [e for e in timeline if e.get("line")]
+    if item["kind"] == "duration":
+        own = [e for e in entries if e["line"] == item["line"]]
+        if not own:
+            return None, None
+        first = min(own, key=lambda e: e["start"])
+        return round(first["start"], 2), round(first["duration"], 2)
+    later = [e for e in entries if e["line"] >= item["line"]]
+    if not later:
+        return None, None
+    first = min(later, key=lambda e: e["start"])
+    return round(first["start"] + first["duration"], 2), None
+
+
+def _py_str(value: str, raw: bool) -> str:
+    plain = "\n" not in value and "\r" not in value and '"' not in value
+    if raw and plain and not value.endswith("\\"):
+        return 'r"' + value + '"'
+    if not raw and plain and "\\" not in value:
+        return '"' + value + '"'
+    return repr(value)
+
+
+def _fmt_num(v: float) -> str:
+    if abs(v - round(v)) < 1e-9:
+        return str(int(round(v)))
+    return repr(round(v, 4))
+
+
+def _render(item: dict, value) -> str | None:
+    """Source text for the new value; None = leave unchanged."""
+    fmt = item["_fmt"]
+    if fmt in ("str", "tex"):
+        if not isinstance(value, str):
+            raise TweakError("Szöveget várok.")
+        return _py_str(value, raw=(fmt == "tex"))
+    if fmt.startswith("color_"):
+        m = _HEX.match(str(value or ""))
+        if not m:
+            raise TweakError(f"Érvénytelen szín: {value}")
+        hexv = "#" + m.group(1).upper()
+        return f'"{hexv}"' if fmt == "color_str" else f'ManimColor("{hexv}")'
+    if value is None or value == "":
+        return None
+    try:
+        v = float(value)
+    except (TypeError, ValueError):
+        raise TweakError(f"Érvénytelen szám: {value}") from None
+    if not math.isfinite(v):
+        raise TweakError(f"Érvénytelen szám: {value}")
+    v = min(max(v, item.get("min", -1e9)), item.get("max", 1e9))
+    if item["kind"] == "duration" and item.get("action") == "play":
+        v = max(v, 0.05)
+    if fmt == "num":
+        return _fmt_num(v)
+    if fmt.startswith("insert_kw:"):
+        return f", {fmt.split(':', 1)[1]}={_fmt_num(v)}"
+    if fmt == "insert_arg":
+        return _fmt_num(v)
+    raise TweakError(f"Ismeretlen mező: {fmt}")
+
+
+def apply(code: str, changes: list[dict]) -> tuple[str, list[str]]:
+    """New code with the changes applied, plus one short line per change (for the model's notes)."""
+    items = {it["id"]: it for it in _items(code)}
+    edits = []
+    for ch in changes:
+        it = items.get(ch.get("id"))
+        if it is None:
+            raise TweakError("A kód közben megváltozott. Nyisd meg újra a szerkesztőt.")
+        text = _render(it, ch.get("value"))
+        if text is None:
+            continue
+        old = code[it["_start"]:it["_end"]]
+        if text == old:
+            continue
+        edits.append((it["_start"], it["_end"], text, it, old))
+    edits.sort(key=lambda e: (e[0], e[1]), reverse=True)
+    for (s1, e1, *_), (s2, e2, *_) in zip(edits, edits[1:]):
+        if e2 > s1:
+            raise TweakError("Két módosítás ugyanarra a helyre esik.")
+    new = code
+    notes = []
+    for start, end, text, it, old in edits:
+        new = new[:start] + text + new[end:]
+        what = f"{it['label']}" + (f" of {it['context']}" if it.get("context") else "")
+        notes.append(f"line {it['line']}: {_short(what, 50)}: {_short(old or '(default)', 50)} → {_short(text.lstrip(', '), 50)}")
+    ast.parse(new)   # never write code that no longer parses
+    notes.reverse()
+    return new, notes
