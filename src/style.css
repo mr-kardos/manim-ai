@@ -289,10 +289,11 @@ dialog { max-height: 90vh; }
 .pal-sw input[type=color] { width: 30px; height: 26px; padding: 0 2px; border-radius: 6px; cursor: pointer; }
 .pal-sw:hover { color: var(--text); }
 .theme-own { align-self: center; font-size: 12px; color: var(--yellow); border: 1px dashed rgba(247, 217, 111, .6); border-radius: 8px; padding: 4px 8px; }
-.palbar { margin-top: 12px; display: flex; flex-wrap: wrap; align-items: center; gap: 10px 16px; padding: 10px 14px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--panel); }
-.palbar.changed { box-shadow: inset 2px 0 0 var(--yellow); }
-.palbar.locked { opacity: .55; pointer-events: none; }
-.palbar .opt-label { margin-right: 4px; }
+.ed-palette { display: grid; grid-template-columns: minmax(150px, 30%) minmax(0, 1fr); gap: 12px; align-items: center; padding: 8px 8px 10px; margin-bottom: 4px; border-bottom: 1px solid var(--line); border-radius: 8px; }
+.ed-palette.changed { background: rgba(247, 217, 111, .07); box-shadow: inset 2px 0 0 var(--yellow); }
+.ed-pal-body { display: grid; gap: 8px; min-width: 0; }
+.undo { display: inline-flex; gap: 2px; }
+.undo button { font-size: 16px; line-height: 1; padding: 3px 9px; }
 
 /* ---------- colours tab: every distinct colour once ---------- */
 .ed-used { display: grid; grid-template-columns: minmax(150px, 30%) minmax(0, 1fr); gap: 12px; align-items: center; padding: 8px; margin-bottom: 4px; border-bottom: 1px solid var(--line); }
@@ -357,3 +358,11 @@ dialog { max-height: 90vh; }
 .tl-i-row > span { width: 110px; color: var(--muted); font-size: 13px; }
 .tl-i-row input[type=number] { width: 84px; padding: 4px 8px; }
 .tl-i-row small { color: var(--muted); font-size: 12px; }
+
+.tl-play { width: 34px; height: 30px; padding: 0; border-radius: 50%; font-size: 12px; background: var(--blue); border-color: var(--blue); color: var(--blue-ink); }
+.tl-play.on { background: var(--yellow); border-color: var(--yellow); }
+.tl-clock { font-variant-numeric: tabular-nums; color: var(--muted); font-size: 13px; min-width: 52px; }
+.tl-aclip .tl-crop { z-index: 1; width: 7px; background: rgba(255, 255, 255, .18); }
+.tl-aclip .tl-crop.l { left: 0; right: auto; }
+.tl-aclip:hover .tl-crop { background: rgba(255, 255, 255, .4); }
+.ed-palette .ed-label small { white-space: normal; }

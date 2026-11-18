@@ -485,7 +485,7 @@ function showEmpty() {
   setScreenAspect(state.project?.aspect || '16:9');
   if (fresh) { showMeta(); renderStarter(); }
   $('#versions').hidden = true; $('#exportBar').hidden = true; $('#editor').hidden = true;
-  $('#palBar').hidden = true; $('#timeline').hidden = true; $('#pending').hidden = true;
+  $('#timeline').hidden = true; $('#pending').hidden = true;
   timeline.stopAudio();
   $('#drawers').hidden = fresh;
   $('#code').textContent = '';
@@ -812,12 +812,15 @@ const ED_TABS = [
 ];
 const ED_EMPTY = {
   text: 'Ebben a jelenetben nincs közvetlenül szerkeszthető szöveg vagy képlet (pl. mert a kód számolja ki őket). Ilyenkor kérd a chatben.',
-  color: 'A színek itt nincsenek külön megadva, a projekt színsémáját használják (Projekt fül).',
+  color: 'A kódban nincs külön megadott szín: minden a fenti színpalettát használja.',
   number: 'Nincs közvetlenül állítható méret ebben a jelenetben.',
   duration: 'Nincs külön állítható időzítés. Az egész videó tempója a Projekt fülön állítható.',
 };
 
-function edReset() { state.ed.changes.clear(); state.ed.theme = null; state.ed.speed = null; state.ed.colors = null; state.ed.plan = null; }
+function edReset(keepHistory = false) {
+  state.ed.changes.clear(); state.ed.theme = null; state.ed.speed = null; state.ed.colors = null; state.ed.plan = null;
+  if (!keepHistory) edHistClear();
+}
 function edPending() {
   return state.ed.changes.size + (state.ed.theme != null || state.ed.colors != null) + (state.ed.speed != null) + (state.ed.plan != null);
 }
@@ -829,10 +832,9 @@ function edEditable() {
 function renderEditor() {
   const box = $('#editor');
   box.hidden = !state.project || !state.versions.length || $('#video').hidden;
-  $('#palBar').hidden = box.hidden || !state.ed.data || !!state.ed.data.error;
-  if (!$('#palBar').hidden) renderPalBar();
   timeline.render();
   if (box.hidden) { $('#pending').hidden = true; return; }
+  edTouched.inRender = true;
   const d = state.ed.data;
   let note = '';
   if (!d) note = 'Betöltés…';
@@ -848,7 +850,8 @@ function renderEditor() {
   if (state.ed.tab === 'project') renderProjectTab(body);
   else {
     const list = (d?.items || []).filter(ED_TABS.find(t => t[0] === state.ed.tab)[2]);
-    if (d && !list.length) body.innerHTML = `<p class="hint">${esc(ED_EMPTY[state.ed.tab])}</p>`;
+    if (state.ed.tab === 'color' && d && !d.error) body.appendChild(paletteBlock());
+    if (d && !list.length) body.insertAdjacentHTML('beforeend', `<p class="hint">${esc(ED_EMPTY[state.ed.tab])}</p>`);
     if (state.ed.tab === 'color' && list.length) body.appendChild(usedColors(list));
     for (let i = 0; i < list.length;) {      // the parts of one split formula share a row
       let j = i + 1;
@@ -858,6 +861,7 @@ function renderEditor() {
     }
   }
   edTouched();
+  edTouched.inRender = false;
 }
 
 /** Tabs (with counts and a dot for pending changes) and the apply bar; cheap, keeps input focus. */
@@ -867,7 +871,8 @@ function edTouched() {
   tabs.innerHTML = '';
   for (const [key, label, f] of ED_TABS) {
     const mine = f ? items.filter(f) : [];
-    const changed = f ? mine.some(it => state.ed.changes.has(it.id)) : state.ed.speed != null;
+    const changed = f ? mine.some(it => state.ed.changes.has(it.id)) || (key === 'color' && (state.ed.theme != null || state.ed.colors != null))
+      : state.ed.speed != null;
     const b = document.createElement('button');
     b.type = 'button'; b.setAttribute('role', 'tab'); b.setAttribute('aria-selected', String(state.ed.tab === key));
     b.className = 'tab' + (state.ed.tab === key ? ' on' : '');
@@ -876,6 +881,7 @@ function edTouched() {
     b.onclick = () => { state.ed.tab = key; renderEditor(); };
     tabs.appendChild(b);
   }
+  if (!edTouched.inRender) timeline.render();
   const n = edPending();
   $('#pending').hidden = !n;
   $('#edCount').textContent = `${n} módosítás vár`;
@@ -977,6 +983,7 @@ function usedColors(list) {
     const c = document.createElement('input');
     c.type = 'color'; c.value = String(cur).toLowerCase();
     c.onchange = () => {
+      edRecord();
       for (const i of items) {
         if (c.value.toUpperCase() === String(i.value).toUpperCase()) state.ed.changes.delete(i.id);
         else state.ed.changes.set(i.id, c.value.toUpperCase());
@@ -990,31 +997,42 @@ function usedColors(list) {
   return box;
 }
 
-/** Colour palette under the video: presets plus the five main colours. Pending until applied. */
-function renderPalBar() {
+/** Colours tab, first row: the project's palette (presets plus the five main colours). Pending until applied. */
+function paletteBlock() {
+  const box = document.createElement('div');
+  box.className = 'ed-palette' + (state.ed.theme != null || state.ed.colors != null ? ' changed' : '');
+  box.innerHTML = '<div class="ed-label"><b>Színpaletta</b><small>Háttér, szöveg és a fő színek. A kódban szereplő régi palettaszínek is követik.</small></div>';
+  const right = document.createElement('div');
+  right.className = 'ed-pal-body';
+  const themesBox = document.createElement('div'); themesBox.className = 'themes compact';
+  const colorsBox = document.createElement('div'); colorsBox.className = 'palette';
+  right.append(themesBox, colorsBox);
+  box.append(right);
   const d = { ...state.ed.data };
   if (!d.style_colors?.palette) d.style_colors = themeColors(d.theme || 'settings');   // older engine
   const resetToTheme = state.ed.colors && !state.ed.colors.palette;
   const own = state.ed.colors?.palette ? state.ed.colors : (!resetToTheme && state.ed.theme == null && d.colors ? d.style_colors : null);
   const theme = state.ed.theme ?? d.theme ?? 'settings';
   const shown = own || (state.ed.theme != null || resetToTheme ? themeColors(theme) : d.style_colors);
-  buildThemes($('#palThemes'), own ? null : theme, key => {
+  buildThemes(themesBox, own ? null : theme, key => {
+    edRecord();
     state.ed.theme = key === d.theme ? null : key;
     state.ed.colors = d.colors ? {} : null;          // a preset replaces the project's own colours
     if (state.ed.theme == null && !d.colors) state.ed.colors = null;
     renderEditor();
   }, !!own);
-  buildPalette($('#palColors'), shown, next => {
+  buildPalette(colorsBox, shown, next => {
+    edRecord();
     const base = d.style_colors;
     const same = !state.ed.theme && JSON.stringify(next) === JSON.stringify({ background: base.background, text_color: base.text_color, palette: base.palette.slice(0, 3) });
     state.ed.colors = same ? null : next;
     renderEditor();
   });
-  $('#palBar').classList.toggle('changed', state.ed.theme != null || state.ed.colors != null);
-  $('#palBar').classList.toggle('locked', !edEditable());
+  return box;
 }
 
 function edSet(it, value, row, group) {
+  edRecord('item-' + it.id);
   let same;
   if (it.kind === 'color') same = String(value).toUpperCase() === String(it.value).toUpperCase();
   else if (it.kind === 'number' || it.kind === 'duration') same = value == null || Number.isNaN(value) || Number(value) === Number(it.value);
@@ -1051,13 +1069,13 @@ function renderProjectTab(body) {
     const b = document.createElement('button');
     b.type = 'button'; b.textContent = String(v).replace('.', ',') + '×';
     b.className = Math.abs(v - speed) < 1e-6 ? 'on' : '';
-    b.onclick = () => { state.ed.speed = Math.abs(v - (d.speed ?? 1)) < 1e-6 ? null : v; renderEditor(); };
+    b.onclick = () => { edRecord(); state.ed.speed = Math.abs(v - (d.speed ?? 1)) < 1e-6 ? null : v; renderEditor(); };
     seg.append(b);
   }
   row('Lejátszási sebesség', 'Az egész videóra. Jelenetenként a fenti idővonalon állíthatod.', seg).classList.toggle('changed', state.ed.speed != null);
   const hint = document.createElement('p');
   hint.className = 'hint';
-  hint.textContent = 'A színpaletta a videó alatt, a jelenetek sebessége és a szünetek az idővonalon állíthatók.';
+  hint.textContent = 'A színpaletta a Színek fülön, a jelenetek sebessége és a szünetek az idővonalon állíthatók.';
   body.appendChild(hint);
 }
 
@@ -1068,7 +1086,79 @@ function seek(t) {
   v.currentTime = Math.max(0, t - 0.04);
 }
 
-$('#edDiscard').onclick = () => { edReset(); renderEditor(); };
+$('#edDiscard').onclick = () => { edRecord(); edReset(true); renderEditor(); };
+
+/* ------------------------------------------------------------------ undo / redo
+   Snapshots of everything the manual editor, palette and timeline hold before it is applied, plus
+   the narration clips (which are saved right away). Ctrl+Z / Ctrl+Y / Ctrl+Shift+Z and the ↶ ↷
+   buttons. Typing in one field counts as one step. Cleared when the changes are rendered. */
+const hist = { past: [], future: [], key: null, t: 0 };
+const edClips = () => state.ed.data?.plan?.clips || [];
+function edSnap() {
+  const ed = state.ed;
+  return JSON.stringify({ changes: [...ed.changes], theme: ed.theme, speed: ed.speed, colors: ed.colors, plan: ed.plan, clips: edClips() });
+}
+function edRecord(key) {
+  const now = Date.now();
+  if (key && key === hist.key && now - hist.t < 1500) { hist.t = now; return; }   // keep typing as one step
+  const s = edSnap();
+  if (hist.past.at(-1) !== s) hist.past.push(s);
+  if (hist.past.length > 200) hist.past.shift();
+  hist.future = [];
+  hist.key = key; hist.t = now;
+  edHistButtons();
+}
+function edHistClear() { hist.past = []; hist.future = []; hist.key = null; edHistButtons(); }
+function edRestore(snap) {
+  const s = JSON.parse(snap);
+  state.ed.changes = new Map(s.changes);
+  state.ed.theme = s.theme; state.ed.speed = s.speed; state.ed.colors = s.colors; state.ed.plan = s.plan;
+  if (JSON.stringify(s.clips) !== JSON.stringify(edClips())) send({ cmd: 'set_clips', clips: s.clips });
+  hist.key = null;
+  edHistButtons();
+  renderEditor();
+}
+function edUndo() {
+  if (!hist.past.length || !edEditable()) return;
+  hist.future.push(edSnap());
+  edRestore(hist.past.pop());
+}
+function edRedo() {
+  if (!hist.future.length || !edEditable()) return;
+  hist.past.push(edSnap());
+  edRestore(hist.future.pop());
+}
+function edHistButtons() {
+  $('#edUndo').disabled = !hist.past.length;
+  $('#edRedo').disabled = !hist.future.length;
+}
+$('#edUndo').onclick = edUndo;
+$('#edRedo').onclick = edRedo;
+edHistButtons();
+
+/* ------------------------------------------------------------------ keyboard
+   Space: play / pause the preview (except while typing). Ctrl+Z / Ctrl+Y: editor undo / redo,
+   except in text fields outside the editor (chat, title, settings), which keep their own undo. */
+const typing = el => !!el && (el.isContentEditable || el.tagName === 'TEXTAREA' || el.tagName === 'SELECT' ||
+  (el.tagName === 'INPUT' && !['checkbox', 'radio', 'range', 'color', 'button'].includes(el.type)));
+document.addEventListener('keydown', e => {
+  if (document.querySelector('dialog[open]')) return;
+  const t = e.target;
+  if ((e.key === ' ' || e.code === 'Space') && !e.ctrlKey && !e.metaKey && !e.altKey && !typing(t)) {
+    if ($('#video').hidden) return;
+    e.preventDefault();   // no page scroll, no click on a focused button, no double toggle on the video
+    timeline.togglePlay();
+    return;
+  }
+  const mod = e.ctrlKey || e.metaKey;
+  if (!mod || $('#editor').hidden) return;
+  const k = e.key.toLowerCase();
+  if (k !== 'z' && k !== 'y') return;
+  if (typing(t) && !t.closest('#editor, #timeline')) return;
+  e.preventDefault();
+  if (k === 'y' || e.shiftKey) edRedo(); else edUndo();
+});
+document.addEventListener('keyup', e => { if ((e.key === ' ' || e.code === 'Space') && !typing(e.target)) e.preventDefault(); });
 $('#edApply').onclick = () => {
   const d = state.ed.data;
   if (!edEditable() || !edPending()) return;
@@ -1086,13 +1176,16 @@ const timeline = createTimeline($('#timeline'), {
   getData: () => (state.project && state.versions.length && !$('#video').hidden && state.ed.data && !state.ed.data.error) ? state.ed.data : null,
   getPlan: () => state.ed.plan,
   setPlan: plan => { state.ed.plan = plan; edTouched(); },
+  getChanges: () => state.ed.changes,
+  getSpeed: () => state.ed.speed,
+  record: () => edRecord(),
   editable: edEditable,
-  sendClips: clips => send({ cmd: 'set_clips', clips: clips.map(({ id, scene, offset, gain }) => ({ id, scene, offset, gain })) }),
+  sendClips: clips => send({ cmd: 'set_clips', clips }),
   addAudio: async (scene, offset) => {
     const { open } = await import('@tauri-apps/plugin-dialog');
     const file = await open({ multiple: false, title: 'Hangalámondás kiválasztása',
       filters: [{ name: 'Hangfájl', extensions: ['mp3', 'wav', 'm4a', 'aac', 'ogg', 'opus', 'flac', 'webm'] }] });
-    if (file) { toast('Hangfájl betöltése…', 2000); send({ cmd: 'add_audio', path: String(file), scene, offset }); }
+    if (file) { edRecord(); toast('Hangfájl betöltése…', 2000); send({ cmd: 'add_audio', path: String(file), scene, offset }); }
   },
   seek: t => seek(t),
 });

@@ -246,7 +246,7 @@ class Project:
 
 def clean_plan(plan) -> dict:
     """{"speeds": {"<scene index>": x}, "pauses": {"<scene index>": seconds after it},
-        "clips": [{"id", "file", "name", "scene", "offset", "duration", "gain"}]}"""
+        "clips": [{"id", "file", "name", "scene", "offset", "duration", "gain", "trim_start", "length"}]}"""
     plan = plan if isinstance(plan, dict) else {}
 
     def nums(d, lo, hi, skip):
@@ -269,7 +269,10 @@ def clean_plan(plan) -> dict:
             clips.append({"id": str(c.get("id") or name)[:40], "file": name, "name": str(c.get("name") or name)[:120],
                           "scene": max(0, int(c.get("scene") or 0)), "offset": round(max(0.0, float(c.get("offset") or 0)), 3),
                           "duration": round(max(0.0, float(c.get("duration") or 0)), 3),
-                          "gain": round(min(4.0, max(0.0, float(c.get("gain", 1) if c.get("gain") is not None else 1))), 3)})
+                          "gain": round(min(4.0, max(0.0, float(c.get("gain", 1) if c.get("gain") is not None else 1))), 3),
+                          # crop: skip the first trim_start seconds of the file, play `length` s (0 = to the end)
+                          "trim_start": round(max(0.0, float(c.get("trim_start") or 0)), 3),
+                          "length": round(max(0.0, float(c.get("length") or 0)), 3)})
         except (TypeError, ValueError):
             continue
     return {"speeds": nums(plan.get("speeds"), 0.25, 4.0, 1.0),

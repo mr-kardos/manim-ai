@@ -114,7 +114,8 @@ def clip_starts(clips: list[dict], sections: list[dict]) -> list[float]:
 
 def mux(video: Path, clips: list[tuple[Path, float, float]], out: Path) -> None:
     """Writes `out`: the video stream of `video` copied as it is, plus the clips mixed into one AAC
-    track. clips = [(file, start seconds, gain)]. Audio past the end of the video is cut off."""
+    track. clips = [(file, start seconds, gain, trim_start, length)]: the part of the file from
+    trim_start, `length` seconds long (0 = to the end). Audio past the end of the video is cut off."""
     import av
     import numpy as np
 
@@ -124,8 +125,12 @@ def mux(video: Path, clips: list[tuple[Path, float, float]], out: Path) -> None:
             float(src.duration or 0) / av.time_base
     total = max(1, int(round(duration * RATE)))
     mix = np.zeros((2, total), dtype="float32")
-    for path, start, gain in clips:
+    for path, start, gain, *crop in clips:
         samples = _decode(path) * float(gain)
+        trim, length = (list(crop) + [0, 0])[:2]
+        a = int(round(max(0.0, float(trim or 0)) * RATE))
+        b = a + int(round(float(length) * RATE)) if length and float(length) > 0 else samples.shape[1]
+        samples = samples[:, a:b]
         at = int(round(max(0.0, start) * RATE))
         if at >= total:
             continue

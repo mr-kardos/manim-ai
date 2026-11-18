@@ -85,7 +85,7 @@ Models: `claude-sonnet-5-5` (default), `claude-opus-5-5`. Manim pinned to 0.22.1
   per project and is passed to render_child via the MANIM_AGENT_STYLE env var.
 - Mode per project: full explanation vs animation only (start screen; later in the editor's Projekt tab).
 - Colour palette (presets + background, text, 3 palette colours) is editable on the start screen and in
-  a bar under the preview. Stored per project as `colors` in meta.json (config.clean_colors, on top of
+  the manual editor's Színek tab. Stored per project as `colors` in meta.json (config.clean_colors, on top of
   the theme). Changing it re-renders locally and remaps literal uses of the old palette/text colours in
   the code (Agent._remap_colors), since the model writes palette colours as `ManimColor("#...")`.
 - Scene timeline ("Jelenetek és hang", src/timeline.js) looks like a video editor: ruler, scene clips,
@@ -93,7 +93,13 @@ Models: `claude-sonnet-5-5` (default), `claude-opus-5-5`. Manim pinned to 0.22.1
   in older code, split at the waits. Per-scene speed and pauses are a render-time plan (meta.json
   `plan`, MANIM_AGENT_PLAN env var for render_child), keyed by scene index, never written into the
   code. Audio clips are copied into `<project>/audio/`, anchored to a scene + offset, played next to
-  the silent preview in the UI, and mixed into the export with PyAV (audio.py).
+  the silent preview in the UI, and mixed into the export with PyAV (audio.py). Clips can be cropped
+  by dragging their ends (`trim_start` + `length`, 0 = to the end). Scene bars follow every pending
+  length change: scene speed, whole-video speed, edited animation/pause durations; a scene's length
+  field sets its speed. Space plays/pauses anywhere except while typing.
+- Undo/redo (↶ ↷, Ctrl+Z, Ctrl+Y / Ctrl+Shift+Z) covers the pending editor/palette/timeline state and
+  the audio clips (removed clips keep their files so undo can restore them). History clears when the
+  changes are rendered. The colour palette lives at the top of the editor's Színek tab.
 - Manual editor names objects in plain Hungarian (tweaks.describe: class/method → "Kör", text content,
   variable name) and lists every colour literal in the code; the Colours tab can swap one colour
   everywhere at once. Palette, timeline and editor changes share one sticky "Előnézet frissítése" bar.

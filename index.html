@@ -154,13 +154,6 @@
         <label class="lane-toggle" id="laneToggle" hidden><input type="checkbox" id="showLanes" checked /> Biztonsági sávok</label>
       </div>
 
-      <!-- Colour palette of the open project: presets and the five main colours, re-rendered locally -->
-      <section class="palbar" id="palBar" hidden>
-        <span class="opt-label">Színpaletta</span>
-        <div class="themes compact" id="palThemes" role="radiogroup" aria-label="Színséma"></div>
-        <div class="palette" id="palColors" aria-label="Saját színek"></div>
-      </section>
-
       <!-- Scene timeline: per-scene speed, pauses between scenes, narration audio track -->
       <section class="timeline" id="timeline" hidden></section>
 
@@ -169,6 +162,10 @@
         <header class="ed-head">
           <h3 class="serif">Kézi szerkesztés</h3>
           <span class="free" title="A kézi módosítások a gépeden renderelődnek, nem hívják a Claude API-t.">API-költség nélkül</span>
+          <span class="undo">
+            <button type="button" class="ghost small" id="edUndo" title="Visszavonás (Ctrl+Z)" aria-label="Visszavonás">↶</button>
+            <button type="button" class="ghost small" id="edRedo" title="Újra (Ctrl+Y vagy Ctrl+Shift+Z)" aria-label="Újra">↷</button>
+          </span>
           <nav class="tabs" id="edTabs" role="tablist"></nav>
         </header>
         <p class="ed-note" id="edNote" hidden></p>

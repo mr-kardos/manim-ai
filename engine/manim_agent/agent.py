@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import copy
 import shutil
+from pathlib import Path
 import threading
 import time
 from importlib import resources
@@ -247,16 +248,21 @@ class Agent:
         return clip
 
     def set_clips(self, clips: list[dict]) -> None:
-        """Moves, changes or removes narration clips. No re-render: the preview plays them live."""
+        """Moves, crops, changes or removes narration clips. No re-render: the preview plays them live.
+        A removed clip's file stays in the audio folder, so undo can bring the clip back."""
         plan = self.project.plan
         known = {c["id"]: c for c in plan["clips"]}
-        plan["clips"] = [{**known[c["id"]], **{k: c[k] for k in ("scene", "offset", "gain") if k in c}}
-                         for c in clips if isinstance(c, dict) and c.get("id") in known]
+        out = []
+        for c in clips:
+            if not isinstance(c, dict):
+                continue
+            base = known.get(c.get("id"))
+            if base is None and isinstance(c.get("file"), str) and                     (self.project.audio_dir / Path(c["file"]).name).is_file():
+                base = c   # a clip removed earlier, restored by undo
+            if base is not None:
+                out.append({**base, **{k: c[k] for k in ("scene", "offset", "gain", "trim_start", "length") if k in c}})
+        plan["clips"] = out
         self.project.plan = plan
-        for gone in set(known) - {c["id"] for c in plan["clips"]}:
-            for f in (self.project.audio_dir / known[gone]["file"],
-                      self.project.audio_dir / (known[gone]["file"] + ".peaks.json")):
-                f.unlink(missing_ok=True)
 
     def _remap_colors(self, code: str, old: dict, new: dict, changes: list[dict]) -> list[dict]:
         """When the palette or text colour changes, literal uses of the old colours in the code
@@ -433,7 +439,8 @@ class Agent:
                 self.emit({"type": "render_progress", "phase": "audio", "anim": 0})
                 starts = audio.clip_starts(clips, res.sections)
                 try:
-                    audio.mux(res.video, [(self.project.audio_dir / c["file"], t, c.get("gain", 1))
+                    audio.mux(res.video, [(self.project.audio_dir / c["file"], t, c.get("gain", 1),
+                                           c.get("trim_start", 0), c.get("length", 0))
                                           for c, t in zip(clips, starts)], dest)
                 except Exception as e:  # noqa: BLE001 - still give the user the silent video
                     shutil.copy2(res.video, dest)
