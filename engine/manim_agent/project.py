@@ -132,6 +132,27 @@ class Project:
         self._set_meta(speed=min(4.0, max(0.25, float(value))))
 
     @property
+    def pinned(self) -> bool:
+        """Kept at the top of the project list."""
+        return bool(self._meta().get("pinned"))
+
+    @pinned.setter
+    def pinned(self, value: bool) -> None:
+        self._set_meta(pinned=bool(value))
+
+    def move_to_trash(self) -> Path:
+        """Deletes the project from the list by moving its folder to "Törölt projektek" next to the
+        projects folder, so it can still be recovered by hand. Returns the new location."""
+        trash = self.root.parent.parent / "Törölt projektek"
+        trash.mkdir(parents=True, exist_ok=True)
+        dest, n = trash / self.root.name, 2
+        while dest.exists():
+            dest = trash / f"{self.root.name}-{n}"
+            n += 1
+        shutil.move(str(self.root), str(dest))
+        return dest
+
+    @property
     def cost(self) -> float:
         return float(self._meta().get("cost_usd") or 0)
 
@@ -146,6 +167,7 @@ class Project:
         return {"id": self.root.name, "title": self.title, "path": str(self.root), "versions": vs,
                 "aspect": self.aspect, "mode": self.mode, "cost": round(self.cost, 4),
                 "options": self.options, "speed": self.speed, "colors": self.colors, "plan": self.plan,
+                "pinned": self.pinned,
                 "latest_video": str(self.version_video(vs[-1])) if vs else None, "updated": stamp}
 
     @classmethod
@@ -165,7 +187,7 @@ class Project:
     @staticmethod
     def list_summaries(base: Path = cfg.PROJECTS_DIR) -> list[dict]:
         items = [Project(base / n).summary() for n in Project.list_all(base)]
-        return sorted(items, key=lambda i: i["updated"], reverse=True)
+        return sorted(items, key=lambda i: (i["pinned"], i["updated"]), reverse=True)   # pinned first
 
     # --- code --------------------------------------------------------------
     @property

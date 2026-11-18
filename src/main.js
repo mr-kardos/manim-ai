@@ -94,7 +94,34 @@ function showSetup() {
   $('#setupInstall').hidden = false; $('#setupKey').hidden = true;
 }
 
+/* Overall install progress. Only the LaTeX step reports a real percentage; the others creep
+   forward with time (never past 95 % of their share) so the bar always moves while work is going on. */
+const SETUP_STEPS = { python: [10, 40], packages: [30, 120], tex: [50, 300], test: [10, 40] };   // weight, typical seconds
+const setupRun = { pct: {}, since: {}, timer: null };
+function paintSetup() {
+  let total = 0;
+  for (const [step, [w, typical]] of Object.entries(SETUP_STEPS)) {
+    const li = document.querySelector(`[data-step="${step}"]`);
+    if (li.classList.contains('done')) total += w;
+    else if (li.classList.contains('running')) {
+      const real = setupRun.pct[step];
+      const guess = 95 * (1 - Math.exp(-(Date.now() - (setupRun.since[step] ||= Date.now())) / 1000 / typical));
+      total += w * Math.min(99, real ?? guess) / 100;
+    }
+  }
+  const pct = Math.min(100, Math.floor(total));
+  $('#setupProgress i').style.width = pct + '%';
+  $('#setupProgress .pbar').setAttribute('aria-valuenow', String(pct));
+  $('#setupPct').textContent = pct + '%';
+}
+function setupProgressShow(on) {
+  $('#setupProgress').hidden = !on;
+  clearInterval(setupRun.timer);
+  if (on) { setupRun.pct = {}; setupRun.since = {}; paintSetup(); setupRun.timer = setInterval(paintSetup, 500); }
+}
+
 async function runInstall(full) {
+  setupProgressShow(true);
   $('#btnInstall').disabled = true;
   $('#btnInstall').textContent = 'Telepítés folyamatban…';
   $('#setupStatus').classList.remove('err');
@@ -102,12 +129,15 @@ async function runInstall(full) {
   try {
     await invoke('env_install', { full });
     state.env = await invoke('env_status');
+    document.querySelectorAll('.steps li').forEach(li => li.classList.add('done'));
+    paintSetup(); clearInterval(setupRun.timer);
     $('#setupStatus').textContent = 'Kész!';
     afterEnv();
   } catch (e) {
     $('#setupStatus').classList.add('err');
     $('#setupStatus').textContent = 'Nem sikerült: ' + String(e).split('\n')[0] + '\nNézd meg a Részleteket, ellenőrizd az internetkapcsolatot, majd próbáld újra.';
     $('#btnInstall').textContent = 'Újrapróbálás';
+    clearInterval(setupRun.timer);
     $('#btnInstall').disabled = false;
   }
 }
@@ -122,9 +152,11 @@ function onSetupProgress(p) {
     if (p.state === 'running' && p.msg) $('#setupStatus').textContent = p.msg;
     const bar = li.querySelector('.bar');
     if (bar && p.pct != null) { bar.hidden = false; bar.querySelector('i').style.width = p.pct + '%'; }
+    if (p.pct != null) setupRun.pct[p.step] = p.pct;
   }
   if (p.state === 'done') { li.classList.remove('running'); li.classList.add('done'); li.querySelector('.bar')?.setAttribute('hidden', ''); }
   if (p.state === 'error') li.classList.add('error');
+  paintSetup();
 }
 
 async function afterEnv() {
@@ -197,6 +229,11 @@ function onEvent(ev) {
       else if (localStorage.getItem(LS_LAST)) send({ cmd: 'open', project: localStorage.getItem(LS_LAST) });
       break;
     case 'projects': renderProjects(ev.items); break;
+    case 'project_deleted':
+      if (ev.was_open) { startNewProject(); }
+      if (localStorage.getItem(LS_LAST) === ev.project) localStorage.removeItem(LS_LAST);
+      toast('A projekt törölve. A mappája: ' + ev.moved_to, 6000);
+      break;
     case 'opened': onOpened(ev); break;
     case 'busy': setBusy(ev.busy); break;
     case 'text_delta': if (live?.thinking) clearLive(); streamText(ev.text); break;
@@ -215,7 +252,7 @@ function onEvent(ev) {
       break;
     }
     case 'render_progress': {
-      if (live) live.signal = Date.now();
+      if (live) { live.signal = Date.now(); const pc = renderPct(ev); if (pc != null || ev.phase === 'import') live.pct = pc ?? live.pct; }
       const t = progressText(ev);
       updateLive(t); working(live?.base, t);
       break;
@@ -292,20 +329,38 @@ function setLive(base, { thinking = false } = {}) {
   clearLive();
   const el = document.createElement('div');
   el.className = 'act live';
+  el.innerHTML = '<span class="txt"></span><span class="pct" hidden></span><span class="clock"></span>' +
+    '<div class="pbar indet" role="progressbar" aria-label="Renderelés" hidden><i></i></div>';
   $('#messages .chat-hint')?.remove();
   $('#messages').appendChild(el);
-  live = { el, base, extra: '', start: Date.now(), thinking };
+  live = { el, base, extra: '', start: Date.now(), thinking, pct: null };
   paintLive(); scrollChat();
 }
 function updateLive(extra) { if (live) { live.extra = extra; paintLive(); } }
 function paintLive() {
   if (!live) return;
-  live.el.textContent = live.extra ? `${live.base}: ${live.extra}` : `${live.base}…`;
+  const q = s => live.el.querySelector(s);
+  let text = live.extra ? `${live.base}: ${live.extra}` : `${live.base}…`;
   const silent = live.render ? (Date.now() - live.signal) / 1000 : 0;
-  if (silent > 15) live.el.append(` (${fmtClock(silent)} óta nincs jel a renderelőtől – a Renderelési naplóban látszik, mi történt utoljára)`);
-  const time = document.createElement('span'); time.className = 'clock';
-  time.textContent = fmtClock((Date.now() - live.start) / 1000);
-  live.el.append(time);
+  if (silent > 15) text += ` (${fmtClock(silent)} óta nincs jel a renderelőtől – a Renderelési naplóban látszik, mi történt utoljára)`;
+  q('.txt').textContent = text;
+  q('.clock').textContent = fmtClock((Date.now() - live.start) / 1000);
+  // progress bar while rendering: the share of animations done, or a moving stripe when unknown
+  const bar = q('.pbar');
+  bar.hidden = !live.render;
+  const known = live.pct != null;
+  bar.classList.toggle('indet', !known);
+  q('.pbar i').style.width = known ? live.pct + '%' : '';
+  if (known) bar.setAttribute('aria-valuenow', String(live.pct)); else bar.removeAttribute('aria-valuenow');
+  q('.pct').hidden = !live.render || !known;
+  q('.pct').textContent = known ? live.pct + '%' : '';
+}
+/** Overall render progress in percent, or null when the total number of animations is unknown. */
+function renderPct(p) {
+  if (p.phase === 'combine' || p.phase === 'audio') return 99;
+  if (!p.anims) return null;
+  const done = (p.phase === 'animate' || p.phase === 'wait') ? (p.anim - 1) + (p.pct ?? 0) / 100 : p.anim;
+  return Math.max(0, Math.min(99, Math.floor(100 * done / p.anims)));
 }
 /** Removes the live line, or turns it into a normal finished line. */
 function clearLive(finalText) {
@@ -345,18 +400,32 @@ function appendLog(line) {
 }
 
 /* ------------------------------------------------------------------ projects */
+const ICON_PIN = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"><path d="M6 1.5h4l-.6 4.2 2.6 2.3v1H4v-1l2.6-2.3z"/><path d="M8 9v5.5"/></svg>';
+const ICON_PIN_ON = ICON_PIN.replace('fill="none"', 'fill="currentColor"');
+const ICON_TRASH = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M2.5 4h11M6 4V2.5h4V4M4 4l.7 9.5h6.6L12 4M6.8 6.5v4.5M9.2 6.5v4.5"/></svg>';
+
 function renderProjects(items) {
   const ul = $('#projects');
   ul.innerHTML = '';
-  for (const p of items) {
+  items.forEach((p, i) => {
+    if (i > 0 && items[i - 1].pinned && !p.pinned) ul.appendChild(Object.assign(document.createElement('li'), { className: 'sep', role: 'separator' }));
     const li = document.createElement('li');
-    li.innerHTML = `${esc(p.title)}<small>${p.versions.length ? p.versions.length + ' változat' : 'még üres'}</small>`;
-    li.title = p.title;
+    li.className = (p.pinned ? 'pinned' : '') + (state.project?.path === p.path ? ' active' : '');
     li.dataset.path = p.path;
-    li.classList.toggle('active', state.project?.path === p.path);
+    li.title = p.title;
+    li.innerHTML = `<span class="p-name">${esc(p.title)}<small>${p.versions.length ? p.versions.length + ' változat' : 'még üres'}</small></span>` +
+      `<span class="p-tools"><button type="button" class="pin" title="${p.pinned ? 'Kitűzés megszüntetése' : 'Kitűzés a lista tetejére'}" aria-label="${p.pinned ? 'Kitűzés megszüntetése' : 'Kitűzés'}">${p.pinned ? ICON_PIN_ON : ICON_PIN}</button>` +
+      `<button type="button" class="del" title="Projekt törlése" aria-label="Projekt törlése">${ICON_TRASH}</button></span>`;
     li.onclick = () => { if (state.busy) return toast('Várd meg, amíg elkészül, vagy nyomd meg a Leállítás gombot.'); send({ cmd: 'open', project: p.path }); };
+    li.querySelector('.pin').onclick = e => { e.stopPropagation(); send({ cmd: 'pin', project: p.path, pinned: !p.pinned }); };
+    li.querySelector('.del').onclick = e => {
+      e.stopPropagation();
+      if (state.busy && state.project?.path === p.path) return toast('Ez a projekt most dolgozik. Állítsd le, aztán töröld.');
+      if (!confirm(`Törlöd a(z) „${p.title}” projektet?\n\nEltűnik a listából; a mappája a Manim AI mappán belül a „Törölt projektek” mappába kerül, onnan kézzel még visszaállítható.`)) return;
+      send({ cmd: 'delete_project', project: p.path });
+    };
     ul.appendChild(li);
-  }
+  });
 }
 
 function onOpened(p) {
@@ -552,6 +621,9 @@ document.addEventListener('click', e => { const a = e.target.closest('[data-link
 
 $('#btnNew').onclick = () => {
   if (state.busy) return toast('Várd meg, amíg elkészül, vagy nyomd meg a Leállítás gombot.');
+  startNewProject();
+};
+function startNewProject() {
   state.project = null;
   localStorage.removeItem(LS_LAST);
   $('#title').value = ''; $('#messages').innerHTML = ''; state.versions = [];
@@ -559,7 +631,7 @@ $('#btnNew').onclick = () => {
   document.querySelectorAll('#projects li').forEach(li => li.classList.remove('active'));
   showEmpty();
   $('#input').focus();
-};
+}
 $('#examples').append(...EXAMPLES.map(t => { const b = document.createElement('button'); b.textContent = t; b.onclick = () => { $('#input').value = t; $('#input').focus(); }; return b; }));
 
 $('#composer').onsubmit = e => { e.preventDefault(); const t = $('#input').value; if (t.trim() && !state.busy) { $('#input').value = ''; submit(t); } };
@@ -1189,5 +1261,38 @@ const timeline = createTimeline($('#timeline'), {
   },
   seek: t => seek(t),
 });
+
+/* ------------------------------------------------------------------ side panel widths
+   Drag the edge between a side panel and the middle; double-click to go back to the default. */
+const LS_PANELS = 'manimai.panels';
+const panelDefaults = () => (window.innerWidth < 1180 ? { rail: 190, chat: 340 } : { rail: 220, chat: 400 });
+let panels = (() => { try { return { ...panelDefaults(), ...JSON.parse(localStorage.getItem(LS_PANELS) || '{}') }; } catch { return panelDefaults(); } })();
+function applyPanels(save = false) {
+  if (!$('#app')) return;   // outside the desktop app the page is replaced by a notice
+  const W = window.innerWidth, MID = 440;   // the middle keeps at least this much room
+  const rail = Math.round(Math.min(Math.max(panels.rail, 160), 460, W - MID - 280));
+  const chat = Math.round(Math.min(Math.max(panels.chat, 280), 820, W - MID - rail));
+  $('#app').style.setProperty('--rail-w', Math.max(160, rail) + 'px');
+  $('#app').style.setProperty('--chat-w', Math.max(280, chat) + 'px');
+  if (save) localStorage.setItem(LS_PANELS, JSON.stringify(panels));
+}
+for (const [id, side] of [['#splitLeft', 'rail'], ['#splitRight', 'chat']]) {
+  const el = $(id);
+  el.onpointerdown = e => {
+    e.preventDefault();
+    el.setPointerCapture(e.pointerId);
+    el.classList.add('drag'); document.body.classList.add('resizing');
+    const move = ev => { panels[side] = side === 'rail' ? ev.clientX : window.innerWidth - ev.clientX; applyPanels(); };
+    const up = () => {
+      el.classList.remove('drag'); document.body.classList.remove('resizing');
+      el.removeEventListener('pointermove', move); el.removeEventListener('pointerup', up);
+      applyPanels(true);
+    };
+    el.addEventListener('pointermove', move); el.addEventListener('pointerup', up);
+  };
+  el.ondblclick = () => { panels[side] = panelDefaults()[side]; applyPanels(true); };
+}
+window.addEventListener('resize', () => applyPanels());
+applyPanels();
 
 boot();

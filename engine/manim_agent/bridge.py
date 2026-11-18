@@ -27,6 +27,8 @@ Commands (stdin):
    "plan": {"speeds": {"0": 1.5}, "pauses": {"2": 1}}} apply the user's own edits and re-render; no API call
   {"cmd": "add_audio", "path": "...", "scene": 0, "offset": 0}   narration clip onto the timeline
   {"cmd": "set_clips", "clips": [{"id", "scene", "offset", "gain"}]}   move / remove clips (no render)
+  {"cmd": "pin", "project": "path", "pinned": true}   keep a project at the top of the list
+  {"cmd": "delete_project", "project": "path"}     move it to "Törölt projektek" (recoverable by hand)
   {"cmd": "cancel"}
 
 Events (stdout): everything Agent.emit produces (text_delta, tool_start,
@@ -108,6 +110,26 @@ class Bridge:
         if cmd == "set_style":
             emit({"type": "style", "style": cfg.save_style(msg.get("style") or {}),
                   "aspects": {k: v[2] for k, v in cfg.ASPECTS.items()}})
+            return
+        if cmd == "pin":
+            Project.open(msg["project"]).pinned = bool(msg.get("pinned"))
+            emit({"type": "projects", "items": Project.list_summaries()})
+            return
+        if cmd == "delete_project":
+            from pathlib import Path
+            target = Path(msg["project"])
+            if target.resolve().parent != cfg.PROJECTS_DIR.resolve() or not target.is_dir():
+                emit({"type": "error", "message": "Csak a projektek mappájában lévő projekt törölhető."})
+                return
+            is_open = self.agent is not None and self.agent.project.root.resolve() == target.resolve()
+            if is_open and self.busy:
+                emit({"type": "error", "message": "Ez a projekt most dolgozik. Állítsd le, aztán töröld."})
+                return
+            dest = Project.open(msg["project"]).move_to_trash()
+            if is_open:
+                self.agent = None
+            emit({"type": "project_deleted", "project": str(target), "moved_to": str(dest), "was_open": is_open})
+            emit({"type": "projects", "items": Project.list_summaries()})
             return
         if cmd == "set_mode":
             if self.agent:

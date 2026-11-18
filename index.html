@@ -3,6 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="color-scheme" content="dark" />
   <title>Manim AI</title>
 </head>
 <body>
@@ -18,6 +19,10 @@
           <li data-step="tex"><span class="dot"></span><div><b>LaTeX</b><small>a képletekhez</small><div class="bar" hidden><i></i></div></div></li>
           <li data-step="test"><span class="dot"></span><div><b>Próba-animáció</b><small>ellenőrzöm, hogy minden működik</small></div></li>
         </ol>
+        <div class="setup-progress" id="setupProgress" hidden>
+          <div class="pbar" role="progressbar" aria-label="Telepítés" aria-valuemin="0" aria-valuemax="100"><i></i></div>
+          <span id="setupPct">0%</span>
+        </div>
         <p class="status" id="setupStatus"></p>
         <div class="row">
           <button class="primary" id="btnInstall">Telepítés indítása</button>
@@ -199,6 +204,9 @@
         <button type="button" class="primary small" id="edApply">Előnézet frissítése</button>
       </div>
     </section>
+
+    <div class="splitter left" id="splitLeft" role="separator" aria-orientation="vertical" aria-label="Bal oldali sáv szélessége" title="Húzd a szélesség állításához (dupla kattintás: alapméret)"></div>
+    <div class="splitter right" id="splitRight" role="separator" aria-orientation="vertical" aria-label="Jobb oldali sáv szélessége" title="Húzd a szélesség állításához (dupla kattintás: alapméret)"></div>
 
     <aside class="chat">
       <div class="messages" id="messages"></div>

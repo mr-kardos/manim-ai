@@ -97,6 +97,13 @@ Models: `claude-sonnet-5-5` (default), `claude-opus-5-5`. Manim pinned to 0.22.1
   by dragging their ends (`trim_start` + `length`, 0 = to the end). Scene bars follow every pending
   length change: scene speed, whole-video speed, edited animation/pause durations; a scene's length
   field sets its speed. Space plays/pauses anywhere except while typing.
+- UI is always dark (color-scheme dark, window theme Dark). Accent colour is #FF7A6E (`--accent` in
+  style.css) for buttons, focus, selection and progress; yellow marks pending changes, green success.
+- Side panels are resizable by dragging their inner edge (widths in localStorage, double-click resets).
+  Projects can be pinned (meta.json `pinned`, listed first) and deleted; deleting moves the folder to
+  "Törölt projektek" next to the projects folder rather than erasing it.
+- Progress bars: overall install progress on the setup page (only LaTeX reports a real %, the other
+  steps creep forward by time) and a render progress bar on the live status line in the chat.
 - Undo/redo (↶ ↷, Ctrl+Z, Ctrl+Y / Ctrl+Shift+Z) covers the pending editor/palette/timeline state and
   the audio clips (removed clips keep their files so undo can restore them). History clears when the
   changes are rendered. The colour palette lives at the top of the editor's Színek tab.
