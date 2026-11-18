@@ -102,8 +102,9 @@
               </div>
             </div>
             <div class="opt">
-              <span class="opt-label">Színséma</span>
+              <span class="opt-label">Színpaletta</span>
               <div class="themes" id="themes" role="radiogroup" aria-label="Színséma"></div>
+              <div class="palette" id="newPalette" aria-label="Saját színek"></div>
             </div>
           </div>
           <figure class="mock-wrap">
@@ -121,7 +122,7 @@
               <div class="mock-caption" id="mockCaption">Az érintő meredeksége a pontbeli derivált.</div>
               </div>
               <div class="lanes" id="mockLanes" hidden>
-                <div class="lane top"></div><div class="lane bottom"></div><div class="lane right"></div>
+                <div class="lane top"></div><div class="lane bottom"></div>
               </div>
             </div>
             <figcaption class="hint" id="mockCap"></figcaption>
@@ -136,9 +137,8 @@
       <div class="screen" id="screen">
         <video id="video" controls playsinline hidden></video>
         <div class="lanes" id="lanes" hidden aria-hidden="true">
-          <div class="lane top"><span>TikTok / Reels felső sáv</span></div>
+          <div class="lane top"></div>
           <div class="lane bottom"><span>Leírás, hang – maradjon üresen</span></div>
-          <div class="lane right"></div>
         </div>
         <div class="empty" id="empty">
           <h2 class="serif">Még nincs előnézet</h2>
@@ -154,6 +154,16 @@
         <label class="lane-toggle" id="laneToggle" hidden><input type="checkbox" id="showLanes" checked /> Biztonsági sávok</label>
       </div>
 
+      <!-- Colour palette of the open project: presets and the five main colours, re-rendered locally -->
+      <section class="palbar" id="palBar" hidden>
+        <span class="opt-label">Színpaletta</span>
+        <div class="themes compact" id="palThemes" role="radiogroup" aria-label="Színséma"></div>
+        <div class="palette" id="palColors" aria-label="Saját színek"></div>
+      </section>
+
+      <!-- Scene timeline: per-scene speed, pauses between scenes, narration audio track -->
+      <section class="timeline" id="timeline" hidden></section>
+
       <!-- Manual editor: changes literal values in the scene and re-renders locally, no API call -->
       <section class="editor" id="editor" hidden>
         <header class="ed-head">
@@ -163,11 +173,6 @@
         </header>
         <p class="ed-note" id="edNote" hidden></p>
         <div class="ed-body" id="edBody"></div>
-        <footer class="ed-foot" id="edFoot" hidden>
-          <span id="edCount"></span>
-          <button type="button" class="ghost small" id="edDiscard">Elvetés</button>
-          <button type="button" class="primary small" id="edApply">Előnézet frissítése</button>
-        </footer>
       </section>
 
       <div class="export" id="exportBar" hidden>
@@ -187,6 +192,14 @@
       <div class="drawers" id="drawers" hidden>
         <details id="codeDrawer"><summary>Kód</summary><pre id="code"></pre></details>
         <details><summary>Renderelési napló</summary><pre id="renderLog"></pre></details>
+      </div>
+
+      <!-- pending manual changes (palette, timeline, editor): applied together, no API call -->
+      <div class="pending" id="pending" hidden>
+        <span id="edCount"></span>
+        <small>a gépeden renderelődik, API-költség nélkül</small>
+        <button type="button" class="ghost small" id="edDiscard">Elvetés</button>
+        <button type="button" class="primary small" id="edApply">Előnézet frissítése</button>
       </div>
     </section>
 

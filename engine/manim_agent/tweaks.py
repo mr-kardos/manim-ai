@@ -54,6 +54,56 @@ for _k in [k for k in MANIM_COLORS if "GRAY" in k]:
     MANIM_COLORS[_k.replace("GRAY", "GREY")] = MANIM_COLORS[_k]
 
 _HEX = re.compile(r"^#?([0-9a-fA-F]{6})$")
+_HEX_STRICT = re.compile(r"^#[0-9a-fA-F]{6}$")
+
+# Plain Hungarian names for the objects a scene creates, so the editor can say "Kör" instead of
+# "line 42". Classes and Axes methods; anything else falls back to its variable name.
+OBJECT_NAMES = {
+    "Text": "Szöveg", "MarkupText": "Szöveg", "Paragraph": "Bekezdés", "Title": "Cím",
+    "BulletedList": "Felsorolás", "MathTex": "Képlet", "SingleStringMathTex": "Képlet", "Tex": "Szöveg",
+    "Circle": "Kör", "Dot": "Pont", "Dot3D": "Pont", "SmallDot": "Kis pont", "LabeledDot": "Pont felirattal",
+    "Line": "Szakasz", "DashedLine": "Szaggatott vonal", "Arrow": "Nyíl", "Vector": "Vektor",
+    "DoubleArrow": "Kétirányú nyíl", "CurvedArrow": "Ívelt nyíl", "CurvedDoubleArrow": "Ívelt nyíl",
+    "TangentLine": "Érintő", "Elbow": "Derékszög jel", "Underline": "Aláhúzás",
+    "Square": "Négyzet", "Rectangle": "Téglalap", "RoundedRectangle": "Lekerekített téglalap",
+    "Polygon": "Sokszög", "Polygram": "Sokszög", "Triangle": "Háromszög", "RegularPolygon": "Szabályos sokszög",
+    "Star": "Csillag", "Ellipse": "Ellipszis", "Arc": "Körív", "ArcBetweenPoints": "Körív",
+    "Sector": "Körcikk", "AnnularSector": "Körgyűrűcikk", "Annulus": "Körgyűrű",
+    "Angle": "Szögjel", "RightAngle": "Derékszög jel", "Cross": "Áthúzás",
+    "Axes": "Koordináta-rendszer", "ThreeDAxes": "Koordináta-rendszer", "NumberPlane": "Koordináta-rács",
+    "ComplexPlane": "Komplex számsík", "PolarPlane": "Polárkoordináta-rács", "NumberLine": "Számegyenes",
+    "UnitInterval": "Számegyenes", "FunctionGraph": "Függvénygrafikon", "ParametricFunction": "Görbe",
+    "ImplicitFunction": "Görbe", "Brace": "Kapcsos zárójel", "BraceLabel": "Kapcsos zárójel felirattal",
+    "BraceBetweenPoints": "Kapcsos zárójel", "SurroundingRectangle": "Keret", "BackgroundRectangle": "Háttérsáv",
+    "DecimalNumber": "Számkijelző", "Integer": "Egész szám kijelző", "Variable": "Változó kijelzője",
+    "ValueTracker": "Értékkövető", "VGroup": "Csoport", "Group": "Csoport", "Table": "Táblázat",
+    "MathTable": "Táblázat", "Matrix": "Mátrix", "BarChart": "Oszlopdiagram", "Sphere": "Gömb",
+    "Cube": "Kocka", "Prism": "Hasáb", "Cone": "Kúp", "Cylinder": "Henger", "Surface": "Felület",
+    "DashedVMobject": "Szaggatott vonal", "TracedPath": "Nyomvonal", "Square3D": "Négyzet",
+    # Axes / NumberPlane methods that create objects
+    "plot": "Függvénygrafikon", "plot_parametric_curve": "Görbe", "plot_polar_graph": "Görbe",
+    "plot_implicit_curve": "Görbe", "plot_line_graph": "Vonaldiagram", "get_graph_label": "Grafikon felirata",
+    "get_area": "Terület", "get_riemann_rectangles": "Téglalapok (Riemann-összeg)",
+    "get_vertical_line": "Függőleges segédvonal", "get_horizontal_line": "Vízszintes segédvonal",
+    "get_lines_to_point": "Segédvonalak", "get_secant_slope_group": "Szelő", "get_axis_labels": "Tengelyfeliratok",
+    "get_x_axis_label": "x tengely felirata", "get_y_axis_label": "y tengely felirata", "get_T_label": "Jelölés",
+    "add_coordinates": "Tengelyszámok", "get_axes": "Tengelyek", "get_x_axis": "x tengely", "get_y_axis": "y tengely",
+    "copy": None,   # x.copy() is described as x
+}
+ANIMATIONS = {
+    "Create": "Kirajzolás", "Write": "Kiírás", "AddTextLetterByLetter": "Kiírás", "DrawBorderThenFill": "Kirajzolás",
+    "FadeIn": "Megjelenés", "FadeOut": "Eltűnés", "GrowFromCenter": "Kinövés", "GrowFromPoint": "Kinövés",
+    "GrowFromEdge": "Kinövés", "GrowArrow": "Nyíl kinövése", "SpinInFromNothing": "Bepörgés",
+    "Transform": "Átalakítás", "ReplacementTransform": "Átalakítás", "TransformFromCopy": "Átalakítás másolatból",
+    "TransformMatchingTex": "Képlet átalakítása", "TransformMatchingShapes": "Átalakítás", "FadeTransform": "Átúsztatás",
+    "Indicate": "Kiemelés", "Circumscribe": "Körberajzolás", "Flash": "Felvillanás", "Wiggle": "Rezgés",
+    "FocusOn": "Ráközelítés", "ShowPassingFlash": "Fényvillanás", "ApplyWave": "Hullámzás",
+    "MoveAlongPath": "Mozgás pályán", "Rotate": "Forgatás", "Rotating": "Forgatás", "MoveToTarget": "Mozgatás",
+    "Uncreate": "Visszatörlés", "Unwrite": "Kitörlés", "ShrinkToCenter": "Összezsugorodás", "Restore": "Visszaállítás",
+    "AnimationGroup": "Együtt", "LaggedStart": "Egymás után", "Succession": "Sorban", "Wait": "Szünet",
+    "ChangeDecimalToValue": "Számláló", "Homotopy": "Torzítás", "ApplyMethod": "Változtatás",
+}
+COLOR_HOLDERS = {"ManimColor", "from_hex"}   # ManimColor("#...") is one colour item, not two
 
 
 class TweakError(Exception):
@@ -155,11 +205,128 @@ class _Extractor:
             "value": value, "group": group, "_start": start, "_end": end, "_fmt": fmt, **extra})
 
     def run(self) -> list[dict]:
+        self.assigns: dict[str, list[tuple[int, ast.AST]]] = {}
+        self.loads: dict[str, int] = {}
+        for node in ast.walk(self.tree):
+            if isinstance(node, (ast.Assign, ast.AnnAssign)) and node.value is not None:
+                for target in (node.targets if isinstance(node, ast.Assign) else [node.target]):
+                    key = self.key(target)
+                    if key:
+                        self.assigns.setdefault(key, []).append((node.lineno, node.value))
+            elif isinstance(node, ast.Name) and isinstance(node.ctx, ast.Load):
+                self.loads[node.id] = self.loads.get(node.id, 0) + 1
         for node in ast.walk(self.tree):
             if isinstance(node, ast.Call):
                 self.call(node)
+            self.color(node)
         self.items.sort(key=lambda i: (i["_start"], i["_end"]))
         return self.items
+
+    # --- plain names for objects -----------------------------------------------
+    def key(self, target: ast.AST) -> str | None:
+        """Variable key of an assignment target or a use: "circle", "self.title"."""
+        if isinstance(target, ast.Name):
+            return target.id
+        if isinstance(target, ast.Attribute) and isinstance(target.value, ast.Name) and target.value.id == "self":
+            return "self." + target.attr
+        return None
+
+    def assigned(self, key: str, line: int) -> ast.AST | None:
+        found = self.assigns.get(key) or []
+        before = [v for ln, v in found if ln <= line]
+        return (before[-1] if before else found[0][1]) if found else None
+
+    def describe(self, node: ast.AST, line: int | None = None, depth: int = 0) -> str:
+        """Hungarian name of the object an expression stands for, e.g. 'Kör (circle)',
+        'Cím: „A derivált”', '1. része ennek: Képlet: „a^2+b^2”'. Empty when unknown."""
+        if depth > 6 or node is None:
+            return ""
+        line = line or getattr(node, "lineno", 0)
+        key = self.key(node)
+        if key:
+            value = self.assigned(key, line)
+            inner = self.describe(value, line, depth + 1) if value is not None else ""
+            var = key.removeprefix("self.")
+            return f"{inner} ({var})" if inner and var.lower() not in inner.lower() else (inner or var)
+        if isinstance(node, ast.Subscript):
+            base = self.describe(node.value, line, depth + 1)
+            idx = _number(node.slice)
+            part = f"{int(idx) + 1}. része" if idx is not None and idx >= 0 else "része"
+            return f"{base} – {part}" if base else ""
+        if isinstance(node, ast.Call):
+            name = _call_name(node)
+            if name in OBJECT_NAMES:
+                label = OBJECT_NAMES[name]
+                if label is None:   # .copy()
+                    return self.describe(node.func.value, line, depth + 1) if isinstance(node.func, ast.Attribute) else ""
+                if name in TEXT_CLASSES or name in FORMULA_CLASSES:
+                    text = "".join(a.value for a in node.args if isinstance(a, ast.Constant) and isinstance(a.value, str))
+                    if text.strip():
+                        return f"{label}: „{_short(text, 34)}”"
+                if name in ("plot", "FunctionGraph") and node.args and isinstance(node.args[0], ast.Lambda):
+                    return f"{label}: {_short(self.seg(node.args[0].body), 30)}"
+                return label
+            if isinstance(node.func, ast.Attribute):   # Text(...).to_edge(UP), circle.copy().shift(...)
+                return self.describe(node.func.value, line, depth + 1)
+        if isinstance(node, ast.Attribute):
+            return self.describe(node.value, line, depth + 1)
+        return ""
+
+    def holder(self, node: ast.AST) -> tuple[str, str]:
+        """For a value inside a call: (what it sets, which object), e.g. ("kitöltés", "Kör (circle)")."""
+        child, parent = node, self.parents.get(node)
+        prop = ""
+        while parent is not None and not isinstance(parent, ast.stmt):
+            if isinstance(parent, ast.keyword) and not prop:
+                arg = parent.arg or ""
+                prop = COLOR_KWARGS.get(arg) or NUMBER_KWARGS.get(arg, (None,))[0] or \
+                    ("kitöltés" if "fill" in arg else "vonal" if "stroke" in arg else "szín" if "color" in arg else arg)
+            if isinstance(parent, ast.Call) and _call_name(parent) not in COLOR_HOLDERS:
+                name = _call_name(parent)
+                if isinstance(parent.func, ast.Attribute) and name in COLOR_METHODS | {"scale": 0, "set_opacity": 0}:
+                    prop = prop or {"set_fill": "kitöltés", "set_stroke": "vonal", "scale": "nagyítás"}.get(name, "szín")
+                    if name == "set_color_by_tex" and parent.args and isinstance(parent.args[0], ast.Constant):
+                        prop = f"„{_short(str(parent.args[0].value), 16)}” színe"
+                    return prop, self.describe(parent.func.value)
+                if name in ("interpolate_color", "average_color"):
+                    prop = prop or "színkeverék"
+                    child, parent = parent, self.parents.get(parent)
+                    continue
+                obj, own = self.describe(parent), self.owner(parent)
+                if own and re.fullmatch(r"[\w.]+", own) and own.removeprefix("self.") not in obj:
+                    obj = f"{obj} ({own.removeprefix('self.')})" if obj else own.removeprefix("self.")
+                return prop, obj
+            child, parent = parent, self.parents.get(parent)
+        if isinstance(parent, (ast.Assign, ast.AnnAssign)):
+            target = parent.targets[0] if isinstance(parent, ast.Assign) else parent.target
+            key = self.key(target)
+            if key:
+                uses = self.loads.get(key.removeprefix("self."), 0) if not key.startswith("self.") else 0
+                return prop or "színváltozó", f"„{key.removeprefix('self.')}” szín" + \
+                    (f" – {uses} helyen használva" if uses > 1 else "")
+        return prop, ""
+
+    def color(self, node: ast.AST) -> None:
+        """Any colour written in the code: color=BLUE, set_fill(RED), MAIN = ManimColor("#58C4DD"),
+        colors=[BLUE, GREEN], interpolate_color(BLUE, RED, .5) ..."""
+        parent = self.parents.get(node)
+        if isinstance(parent, ast.Call) and _call_name(parent) in COLOR_HOLDERS and node is not parent.func:
+            return   # the ManimColor(...) call around it is the item
+        if isinstance(node, ast.Name):
+            if not isinstance(node.ctx, ast.Load) or node.id not in MANIM_COLORS:
+                return
+        elif isinstance(node, ast.Constant):
+            if not (isinstance(node.value, str) and _HEX_STRICT.match(node.value)):
+                return
+            if isinstance(parent, ast.Call) and (_call_name(parent) in TEXT_CLASSES or _call_name(parent) in FORMULA_CLASSES):
+                return
+        elif not (isinstance(node, ast.Call) and _call_name(node) in COLOR_HOLDERS):
+            return
+        c = _color(node)
+        if not c:
+            return
+        prop, obj = self.holder(node)
+        self.add("color", node, c[0], prop or "szín", fmt="color_" + c[1], object=obj)
 
     def call(self, node: ast.Call) -> None:
         name = _call_name(node)
@@ -171,31 +338,23 @@ class _Extractor:
             strings = [a for a in node.args if isinstance(a, ast.Constant) and isinstance(a.value, str)]
             kind = "text" if name in TEXT_CLASSES else "formula"
             label = TEXT_CLASSES.get(name) or FORMULA_CLASSES[name]
+            owner = self.owner(node)
+            obj = label + (f" ({owner})" if owner and re.fullmatch(r"[\w.]+", owner) else "")
             for i, a in enumerate(strings):
                 part = f" ({i + 1}/{len(strings)}. rész)" if len(strings) > 1 and kind == "formula" else ""
                 self.add(kind, a, a.value, label + part, fmt="tex" if kind == "formula" else "str",
-                         group=group if len(strings) > 1 else None)
-
-        # colours given as keyword arguments or to set_color & co.
-        for kw in node.keywords:
-            if kw.arg in COLOR_KWARGS:
-                c = _color(kw.value)
-                if c:
-                    self.add("color", kw.value, c[0], COLOR_KWARGS[kw.arg], fmt="color_" + c[1])
-        if method and name in COLOR_METHODS and len(node.args) > COLOR_METHODS[name]:
-            arg = node.args[COLOR_METHODS[name]]
-            c = _color(arg)
-            if c:
-                self.add("color", arg, c[0], "szín", fmt="color_" + c[1])
+                         group=group if len(strings) > 1 else None, object=obj)
 
         # sizes
         for kw in node.keywords:
             if kw.arg in NUMBER_KWARGS and _number(kw.value) is not None:
                 label, step, lo, hi = NUMBER_KWARGS[kw.arg]
-                self.add("number", kw.value, _number(kw.value), label, fmt="num", step=step, min=lo, max=hi)
+                self.add("number", kw.value, _number(kw.value), label, fmt="num", step=step, min=lo, max=hi,
+                         object=self.holder(kw.value)[1])
         if method and name == "scale" and node.args and _number(node.args[0]) is not None:
             label, step, lo, hi = SCALE
-            self.add("number", node.args[0], _number(node.args[0]), label, fmt="num", step=step, min=lo, max=hi)
+            self.add("number", node.args[0], _number(node.args[0]), label, fmt="num", step=step, min=lo, max=hi,
+                     object=self.describe(node.func.value))
 
         # timing: self.play(..., run_time=x) and self.wait(x)
         if method and name in ("play", "wait"):
@@ -206,8 +365,9 @@ class _Extractor:
         key = "run_time" if name == "play" else "duration"
         if name == "play":
             label = _short(", ".join(self.seg(a) for a in node.args), 70) or "animáció"
+            obj = _short("; ".join(filter(None, (self.animation(a) for a in node.args))), 90)
         else:
-            label = "várakozás"
+            label, obj = "várakozás", "Szünet"
         literal = next((kw.value for kw in node.keywords if kw.arg == key), None)
         if literal is None and name == "wait" and node.args:
             literal = node.args[0]
@@ -216,7 +376,7 @@ class _Extractor:
             if v is not None:
                 a, b = self.src.span(literal)
                 self.add("duration", node, v, label, fmt="num", start=a, end=b, step=step, min=lo, max=hi,
-                         action=name)
+                         action=name, object=obj)
             return
         if any(kw.arg in (None, key) for kw in node.keywords):   # **kwargs or a non-literal value
             return
@@ -229,7 +389,34 @@ class _Extractor:
             pos = self.src.idx(node.end_lineno, node.end_col_offset) - 1   # just before ")"
             fmt = "insert_arg"
         self.add("duration", node, None, label, fmt=fmt, start=pos, end=pos, step=step, min=lo, max=hi,
-                 action=name)
+                 action=name, object=obj)
+
+    def animation(self, node: ast.AST) -> str:
+        """'Kirajzolás: Kör (circle)' for Create(circle); 'Változtatás: Pont (dot)' for dot.animate...."""
+        if isinstance(node, ast.Starred):
+            return "Több animáció"
+        if isinstance(node, ast.Call):
+            name = _call_name(node)
+            if name in ANIMATIONS:
+                if name in ("AnimationGroup", "LaggedStart", "Succession"):
+                    parts = [self.animation(a) for a in node.args[:3]]
+                    return ", ".join(filter(None, parts)) or ANIMATIONS[name]
+                target = self.describe(node.args[0]) if node.args else ""
+                if name in ("Transform", "ReplacementTransform", "TransformMatchingTex", "FadeTransform",
+                            "TransformMatchingShapes", "TransformFromCopy") and len(node.args) > 1:
+                    to = self.describe(node.args[1])
+                    return f"{ANIMATIONS[name]}: {target or '?'} → {to or '?'}"
+                return f"{ANIMATIONS[name]}: {target}" if target else ANIMATIONS[name]
+            # x.animate.shift(...) chains
+            f = node.func
+            while isinstance(f, (ast.Attribute, ast.Call)):
+                if isinstance(f, ast.Attribute) and f.attr == "animate":
+                    target = self.describe(f.value)
+                    return f"Változtatás: {target}" if target else "Változtatás"
+                f = f.func if isinstance(f, ast.Call) else f.value
+            if name in ("set_value", "increment_value"):
+                return "Értékváltozás"
+        return ""
 
 
 def _items(code: str) -> list[dict]:

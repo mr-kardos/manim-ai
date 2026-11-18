@@ -27,6 +27,8 @@ Every video is for Hungarian 12th graders (age 17-18) preparing for the mathemat
 - The canvas size depends on the project's aspect ratio: see "This project" at the end. Keep a margin of about 0.5 units from every edge.
 - Lay out with `to_edge`, `to_corner`, `next_to(..., buff=...)`, `VGroup(...).arrange(DOWN, buff=0.4)`, `arrange_in_grid`, `align_to`. Avoid hard-coded absolute positions where relative placement works.
 - Shrink long content with `scale_to_fit_width(...)` / `scale_to_fit_height(...)` to fit the canvas, and check that titles fit the width.
+- Split the video into scenes: start every part (introduction, each step of the explanation, conclusion) with `self.next_section("Short Hungarian name")`, e.g. `self.next_section("Az érintő meredeksége")`, and end each part with a `self.wait(...)`. The app shows these scenes on a timeline where the user sets each scene's speed and the pauses between them, and lays a narration audio track under them. Keep existing `next_section` calls and their order when you edit.
+- Give objects meaningful variable names (`tangent_line`, `point_p`, `title`, `parabola`): the app's manual editor uses them to name the objects for the user.
 - Before showing a new section, `FadeOut` the previous one (or `ReplacementTransform` it). Keep a title at the top with `to_edge(UP)` and swap it with `Transform` when the topic changes.
 - Minimum readable sizes: `Text(..., font_size=28)` or larger for body text, 36–48 for titles; `MathTex` default size is fine, rarely below `font_size=32`.
 

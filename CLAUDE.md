@@ -77,13 +77,26 @@ Models: `claude-sonnet-5-5` (default), `claude-opus-5-5`. Manim pinned to 0.22.1
   formulas (XeLaTeX template, `.xdv`). Both are defaults; changeable in Settings → Stílus.
 - Colour palette: user will choose later (defaults: Manim blue/yellow/red on black).
 - Aspect ratio chosen per project on the start screen (16:9, 9:16, 1:1, 4:3); short side = 8 units.
-- 9:16 safe lanes: top 10 %, bottom 20 %, right 12 % stay empty (TikTok/Reels UI). Model is told the
-  safe area; every preview is pixel-checked; player shows an overlay.
+- 9:16 safe lanes: top 2.5 %, bottom 16 % stay empty (TikTok/Reels UI); no right lane (Krisz's call).
+  Model is told the safe area; every preview is pixel-checked; player shows an overlay.
 - Start screen (middle column, before the first message): aspect, explanation mode,
   length (~15 s to 3-5 min), pace, colour theme, with a live sample. Length/pace become prompt hints
   (config.OPTION_HINTS); the theme (config.THEMES, mirrored in main.js) overrides the global style
   per project and is passed to render_child via the MANIM_AGENT_STYLE env var.
 - Mode per project: full explanation vs animation only (start screen; later in the editor's Projekt tab).
+- Colour palette (presets + background, text, 3 palette colours) is editable on the start screen and in
+  a bar under the preview. Stored per project as `colors` in meta.json (config.clean_colors, on top of
+  the theme). Changing it re-renders locally and remaps literal uses of the old palette/text colours in
+  the code (Agent._remap_colors), since the model writes palette colours as `ManimColor("#...")`.
+- Scene timeline ("Jelenetek és hang", src/timeline.js) looks like a video editor: ruler, scene clips,
+  pauses, narration audio track. Scenes = `self.next_section("név")` (system prompt asks for them), or
+  in older code, split at the waits. Per-scene speed and pauses are a render-time plan (meta.json
+  `plan`, MANIM_AGENT_PLAN env var for render_child), keyed by scene index, never written into the
+  code. Audio clips are copied into `<project>/audio/`, anchored to a scene + offset, played next to
+  the silent preview in the UI, and mixed into the export with PyAV (audio.py).
+- Manual editor names objects in plain Hungarian (tweaks.describe: class/method → "Kör", text content,
+  variable name) and lists every colour literal in the code; the Colours tab can swap one colour
+  everywhere at once. Palette, timeline and editor changes share one sticky "Előnézet frissítése" bar.
 - Manual editor under the preview ("Kézi szerkesztés"): form fields, not code, and zero API tokens.
   Renders record a timeline (play/wait line + start time, `renders/vNNN.json`) so fields can seek the
   video. Playback speed is applied at render time (`--speed`), not in the code. A failed manual

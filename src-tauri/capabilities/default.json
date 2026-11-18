@@ -1,12 +1,13 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "Save dialogs for exporting videos, opening links and showing files in the file manager",
+  "description": "Save dialogs for exporting videos, open dialogs for narration audio, opening links and showing files in the file manager",
   "windows": ["main"],
   "permissions": [
     "core:default",
     "dialog:default",
     "dialog:allow-save",
+    "dialog:allow-open",
     "opener:default",
     "opener:allow-reveal-item-in-dir"
   ]

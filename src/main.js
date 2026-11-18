@@ -6,13 +6,14 @@ import { invoke, convertFileSrc } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import { marked } from 'marked';
 import { checkForUpdate, openLink, APP_VERSION } from './updates.js';
+import { createTimeline } from './timeline.js';
 import APP_ICON from '../src-tauri/icons/128x128.png?inline';
 
 const $ = s => document.querySelector(s);
 const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 marked.use({ renderer: { html: t => esc(t.raw ?? t.text ?? '') } });   // never render raw HTML from the model
 
-const LS_MODEL = 'manimai.model', LS_LAST = 'manimai.lastProject', LS_ASPECT = 'manimai.aspect', LS_MODE = 'manimai.mode', LS_OPTS = 'manimai.options';
+const LS_MODEL = 'manimai.model', LS_LAST = 'manimai.lastProject', LS_ASPECT = 'manimai.aspect', LS_MODE = 'manimai.mode', LS_OPTS = 'manimai.options', LS_COLORS = 'manimai.colors';
 const MODELS = { 'claude-sonnet-5-5': 'Claude Sonnet 5.5', 'claude-opus-5-5': 'Claude Opus 5.5' };
 const EXAMPLES = [
   'A derivált mint az érintő meredeksége, egy mozgó ponttal az x² grafikonján',
@@ -33,6 +34,11 @@ const SPEEDS = [0.5, 0.75, 1, 1.25, 1.5, 2];
 function loadOpts() {   // older versions also stored an audience level; the audience is now fixed
   try { const o = JSON.parse(localStorage.getItem(LS_OPTS) || '{}') || {}; delete o.level; return o; } catch { return {}; }
 }
+function loadColors() {
+  try { const c = JSON.parse(localStorage.getItem(LS_COLORS) || 'null'); return c?.palette ? c : null; } catch { return null; }
+}
+// the five colours the user can set per project (engine config.clean_colors)
+const PAL_FIELDS = [['background', 'Háttér'], ['text_color', 'Szöveg'], [0, 'Fő objektumok'], [1, 'Másodlagos'], [2, 'Kiemelés']];
 
 const state = {
   model: localStorage.getItem(LS_MODEL) || 'claude-sonnet-5-5',
@@ -46,9 +52,11 @@ const state = {
   newAspect: localStorage.getItem(LS_ASPECT) || '16:9',   // chosen on the empty screen for the next project
   newMode: localStorage.getItem(LS_MODE) || 'explain',     // explain = full explanation, clean = animation only
   newOpts: loadOpts(),     // start-screen choices for the next project: length, pace, theme
+  newColors: loadColors(), // own colours edited on the start screen (null = the theme's)
   style: null,
-  // manual editor: data = last "tweaks" event; changes = id -> new value; theme/speed = pending project changes
-  ed: { data: null, tab: 'text', changes: new Map(), theme: null, speed: null },
+  // manual editor: data = last "tweaks" event; changes = id -> new value; theme/speed/colors/plan =
+  // pending project changes (colors {} = back to the theme's colours; plan = scene speeds and pauses)
+  ed: { data: null, tab: 'text', changes: new Map(), theme: null, speed: null, colors: null, plan: null },
   pid: null,            // engine process; events from an older one are ignored
   env: null,
 };
@@ -228,8 +236,10 @@ function onEvent(ev) {
       state.exportPath = ev.video;
       $('#exportName').textContent = 'Kész: ' + ev.video.split(/[\\/]/).pop();
       $('#exportResult').hidden = false;
-      activity('A végső videó elkészült.', 'ok');
+      activity(ev.audio ? 'A végső videó elkészült, a hangsávval együtt.' : 'A végső videó elkészült.', 'ok');
       break;
+    case 'audio_added': toast('Hang hozzáadva: ' + ev.clip.name); timeline.select({ type: 'clip', id: ev.clip.id }); break;
+    case 'audio_failed': toast('A hangfájlt nem tudtam betölteni: ' + ev.error, 7000); break;
     case 'reverted':
       activity(`Visszatértünk a v${ev.version} változathoz. A következő kérésed ebből indul.`, 'ok');
       showVersion(ev.version, ev.video);
@@ -317,6 +327,7 @@ function progressText(p) {
     case 'animate': t = `${n} animáció (${p.detail}), ${p.pct ?? 0}%`; break;
     case 'wait': t = `${n} animáció (várakozás, ${p.detail}), ${p.pct ?? 0}%`; break;
     case 'combine': t = 'videó összefűzése'; break;
+    case 'audio': t = 'hangsáv keverése a videóhoz'; break;
     default: t = p.phase || 'renderelés';
   }
   if (p.anims && (p.phase === 'animate' || p.phase === 'wait')) {
@@ -453,7 +464,8 @@ function submit(text) {
   if (!text || state.busy) return;
   if (!state.project) {                 // first message creates the project
     state.pendingFirst = text;
-    send({ cmd: 'new', title: text.split('\n')[0].slice(0, 60), aspect: state.newAspect, mode: state.newMode, options: state.newOpts });
+    send({ cmd: 'new', title: text.split('\n')[0].slice(0, 60), aspect: state.newAspect, mode: state.newMode,
+           options: state.newOpts, colors: state.newColors || undefined });
     return;
   }
   userMsg(text);
@@ -473,6 +485,8 @@ function showEmpty() {
   setScreenAspect(state.project?.aspect || '16:9');
   if (fresh) { showMeta(); renderStarter(); }
   $('#versions').hidden = true; $('#exportBar').hidden = true; $('#editor').hidden = true;
+  $('#palBar').hidden = true; $('#timeline').hidden = true; $('#pending').hidden = true;
+  timeline.stopAudio();
   $('#drawers').hidden = fresh;
   $('#code').textContent = '';
   if (!$('#messages').children.length) {
@@ -688,7 +702,38 @@ function themeColors(key) {
            palette: (st.palette && st.palette.length >= 3) ? st.palette : THEMES.dark.palette };
 }
 
-function buildThemes(box, current, onPick) {
+function paintMock(c) {
+  const m = $('#mock');
+  m.style.setProperty('--bg', c.background); m.style.setProperty('--fg', c.text_color);
+  c.palette.slice(0, 3).forEach((p, i) => m.style.setProperty('--p' + i, p));
+}
+
+/** Five colour pickers (background, text, three palette roles). onChange gets a full colour set
+    when a picker is closed; onLive (optional) follows the picker while it is open. */
+function buildPalette(box, colors, onChange, onLive) {
+  box.innerHTML = '';
+  const read = () => {
+    const next = { background: colors.background, text_color: colors.text_color, palette: [...(colors.palette || [])].slice(0, 3) };
+    box.querySelectorAll('input').forEach(inp => {
+      const k = inp.dataset.k, v = inp.value.toUpperCase();
+      if (/^\d$/.test(k)) next.palette[Number(k)] = v; else next[k] = v;
+    });
+    return next;
+  };
+  for (const [k, label] of PAL_FIELDS) {
+    const lab = document.createElement('label');
+    lab.className = 'pal-sw';
+    const inp = document.createElement('input');
+    inp.type = 'color'; inp.dataset.k = String(k);
+    inp.value = String((typeof k === 'number' ? colors.palette?.[k] : colors[k]) || '#000000').toLowerCase();
+    inp.oninput = () => onLive?.(read());
+    inp.onchange = () => onChange(read());
+    lab.append(inp, Object.assign(document.createElement('span'), { textContent: label }));
+    box.append(lab);
+  }
+}
+
+function buildThemes(box, current, onPick, custom = false) {
   box.innerHTML = '';
   for (const [key, t] of Object.entries(THEMES)) {
     const c = themeColors(key);
@@ -700,6 +745,12 @@ function buildThemes(box, current, onPick) {
       `<b style="color:${esc(c.text_color)}">Aa</b></span>${esc(t.name)}`;
     b.onclick = () => onPick(key);
     box.appendChild(b);
+  }
+  if (custom) {
+    const tag = document.createElement('span');
+    tag.className = 'theme-own'; tag.textContent = 'Saját színek';
+    tag.title = 'A színeket egyenként állítottad be. Egy séma kiválasztása visszaállítja azokat.';
+    box.appendChild(tag);
   }
 }
 
@@ -721,18 +772,26 @@ function renderStarter() {
     b.classList.toggle('on', on); b.setAttribute('aria-checked', String(on));
   }));
   const theme = THEMES[state.newOpts.theme] ? state.newOpts.theme : 'settings';
-  buildThemes($('#themes'), theme, key => setOpt('theme', key === 'settings' ? '' : key));
+  const own = state.newColors;
+  buildThemes($('#themes'), own ? null : theme, key => {
+    state.newColors = null; localStorage.removeItem(LS_COLORS);
+    setOpt('theme', key === 'settings' ? '' : key);
+  }, !!own);
+  const c = own || themeColors(theme);
+  buildPalette($('#newPalette'), c, next => {
+    state.newColors = next; localStorage.setItem(LS_COLORS, JSON.stringify(next));
+    renderStarter();
+  }, live => paintMock(live));
 
   // live sample of the choices: shape, colours, explanatory text, safe lanes
-  const m = $('#mock'), c = themeColors(theme);
+  const m = $('#mock');
   m.style.setProperty('--ar', ASPECT_CSS[state.newAspect] || '16 / 9');
-  m.style.setProperty('--bg', c.background); m.style.setProperty('--fg', c.text_color);
-  c.palette.slice(0, 3).forEach((p, i) => m.style.setProperty('--p' + i, p));
+  paintMock(c);
   const tall = state.newAspect === '9:16';
   m.classList.toggle('tall', tall);
   $('#mockTitle').hidden = !explain; $('#mockCaption').hidden = !explain;
   $('#mockLanes').hidden = !tall;
-  $('#mockCap').textContent = `Minta: ${state.newAspect}, ${THEMES[theme].name.toLowerCase()} színek` +
+  $('#mockCap').textContent = `Minta: ${state.newAspect}, ${own ? 'saját' : THEMES[theme].name.toLowerCase()} színek` +
     (tall ? '. A csíkozott sávokat a TikTok/Reels felülete takarja, oda nem kerül tartalom.' : '.');
 }
 
@@ -758,8 +817,10 @@ const ED_EMPTY = {
   duration: 'Nincs külön állítható időzítés. Az egész videó tempója a Projekt fülön állítható.',
 };
 
-function edReset() { state.ed.changes.clear(); state.ed.theme = null; state.ed.speed = null; }
-function edPending() { return state.ed.changes.size + (state.ed.theme != null) + (state.ed.speed != null); }
+function edReset() { state.ed.changes.clear(); state.ed.theme = null; state.ed.speed = null; state.ed.colors = null; state.ed.plan = null; }
+function edPending() {
+  return state.ed.changes.size + (state.ed.theme != null || state.ed.colors != null) + (state.ed.speed != null) + (state.ed.plan != null);
+}
 function edEditable() {
   const d = state.ed.data;
   return !!d && !d.error && !state.busy && d.version != null && d.version === state.viewing;
@@ -768,7 +829,10 @@ function edEditable() {
 function renderEditor() {
   const box = $('#editor');
   box.hidden = !state.project || !state.versions.length || $('#video').hidden;
-  if (box.hidden) return;
+  $('#palBar').hidden = box.hidden || !state.ed.data || !!state.ed.data.error;
+  if (!$('#palBar').hidden) renderPalBar();
+  timeline.render();
+  if (box.hidden) { $('#pending').hidden = true; return; }
   const d = state.ed.data;
   let note = '';
   if (!d) note = 'Betöltés…';
@@ -785,6 +849,7 @@ function renderEditor() {
   else {
     const list = (d?.items || []).filter(ED_TABS.find(t => t[0] === state.ed.tab)[2]);
     if (d && !list.length) body.innerHTML = `<p class="hint">${esc(ED_EMPTY[state.ed.tab])}</p>`;
+    if (state.ed.tab === 'color' && list.length) body.appendChild(usedColors(list));
     for (let i = 0; i < list.length;) {      // the parts of one split formula share a row
       let j = i + 1;
       if (list[i].group) while (j < list.length && list[j].group === list[i].group) j++;
@@ -802,7 +867,7 @@ function edTouched() {
   tabs.innerHTML = '';
   for (const [key, label, f] of ED_TABS) {
     const mine = f ? items.filter(f) : [];
-    const changed = f ? mine.some(it => state.ed.changes.has(it.id)) : (state.ed.theme != null || state.ed.speed != null);
+    const changed = f ? mine.some(it => state.ed.changes.has(it.id)) : state.ed.speed != null;
     const b = document.createElement('button');
     b.type = 'button'; b.setAttribute('role', 'tab'); b.setAttribute('aria-selected', String(state.ed.tab === key));
     b.className = 'tab' + (state.ed.tab === key ? ' on' : '');
@@ -812,7 +877,7 @@ function edTouched() {
     tabs.appendChild(b);
   }
   const n = edPending();
-  $('#edFoot').hidden = !n;
+  $('#pending').hidden = !n;
   $('#edCount').textContent = `${n} módosítás vár`;
   $('#edApply').disabled = !edEditable();
 }
@@ -823,9 +888,16 @@ function edRow(group) {
   row.className = 'ed-row' + (group.some(g => state.ed.changes.has(g.id)) ? ' changed' : '');
   const lab = document.createElement('div');
   lab.className = 'ed-label';
-  let title = group.length > 1 ? it.label.replace(/ \(.*\)$/, '') : it.label, sub = it.context;
-  if (it.kind === 'duration') { title = it.action === 'wait' ? 'Szünet' : 'Animáció'; sub = it.action === 'wait' ? '' : it.label; }
-  lab.innerHTML = `<b>${esc(title)}</b><small>${sub ? esc(sub) + ' · ' : ''}${it.line}. sor</small>`;
+  // plain names: which object (engine tweaks.describe), what is set on it, and in which scene
+  const obj = it.object || '';
+  let title, sub;
+  if (it.kind === 'duration') { title = it.action === 'wait' ? 'Szünet' : (obj || 'Animáció'); sub = it.action === 'wait' ? 'kivárás' : 'animáció hossza'; }
+  else if (it.kind === 'text' || it.kind === 'formula') { title = obj || it.label.replace(/ \(.*\)$/, ''); sub = it.kind === 'formula' ? 'képlet' : 'szöveg'; }
+  else { title = obj || it.context || it.label; sub = it.label; }
+  const scene = sceneOf(it.t);
+  if (scene) sub = `${sub} · ${scene}`;
+  lab.innerHTML = `<b>${esc(title)}</b><small>${esc(sub)}</small>`;
+  lab.title = `${title}\n${it.line}. sor a kódban${it.context ? ': ' + it.context : ''}`;
   const inputs = document.createElement('div');
   inputs.className = 'ed-input' + (group.length > 1 ? ' parts' : '');
   for (const g of group) inputs.appendChild(edInput(g, row, group));
@@ -876,6 +948,72 @@ function edInput(it, row, group) {
   return el;
 }
 
+/** "„Bevezetés” jelenet" for a moment of the video, from the render's scenes. */
+function sceneOf(t) {
+  const secs = state.ed.data?.sections || [];
+  if (t == null || secs.length < 2) return '';
+  const s = secs.find(x => t >= x.start - 1e-6 && t <= x.start + x.duration + (x.pause || 0) + 1e-6);
+  return s ? `„${s.name}”` : '';
+}
+
+/** Colours tab, top: every distinct colour once, with how many objects use it, to swap all at once. */
+function usedColors(list) {
+  const groups = new Map();
+  for (const it of list) {
+    const k = String(it.value).toUpperCase();
+    if (!groups.has(k)) groups.set(k, []);
+    groups.get(k).push(it);
+  }
+  const box = document.createElement('div');
+  box.className = 'ed-used';
+  box.innerHTML = '<div class="ed-label"><b>Használt színek</b><small>Egy színt itt az összes helyén egyszerre cserélhetsz; lent objektumonként.</small></div>';
+  const chips = document.createElement('div');
+  chips.className = 'used-chips';
+  for (const [hex, items] of groups) {
+    const cur = state.ed.changes.has(items[0].id) ? state.ed.changes.get(items[0].id) : hex;
+    const lab = document.createElement('label');
+    lab.className = 'used' + (items.some(i => state.ed.changes.has(i.id)) ? ' changed' : '');
+    lab.title = items.map(i => '• ' + (i.object || i.context || i.label)).join('\n');
+    const c = document.createElement('input');
+    c.type = 'color'; c.value = String(cur).toLowerCase();
+    c.onchange = () => {
+      for (const i of items) {
+        if (c.value.toUpperCase() === String(i.value).toUpperCase()) state.ed.changes.delete(i.id);
+        else state.ed.changes.set(i.id, c.value.toUpperCase());
+      }
+      renderEditor();
+    };
+    lab.append(c, Object.assign(document.createElement('span'), { textContent: `${items.length}×` }));
+    chips.append(lab);
+  }
+  box.append(chips);
+  return box;
+}
+
+/** Colour palette under the video: presets plus the five main colours. Pending until applied. */
+function renderPalBar() {
+  const d = { ...state.ed.data };
+  if (!d.style_colors?.palette) d.style_colors = themeColors(d.theme || 'settings');   // older engine
+  const resetToTheme = state.ed.colors && !state.ed.colors.palette;
+  const own = state.ed.colors?.palette ? state.ed.colors : (!resetToTheme && state.ed.theme == null && d.colors ? d.style_colors : null);
+  const theme = state.ed.theme ?? d.theme ?? 'settings';
+  const shown = own || (state.ed.theme != null || resetToTheme ? themeColors(theme) : d.style_colors);
+  buildThemes($('#palThemes'), own ? null : theme, key => {
+    state.ed.theme = key === d.theme ? null : key;
+    state.ed.colors = d.colors ? {} : null;          // a preset replaces the project's own colours
+    if (state.ed.theme == null && !d.colors) state.ed.colors = null;
+    renderEditor();
+  }, !!own);
+  buildPalette($('#palColors'), shown, next => {
+    const base = d.style_colors;
+    const same = !state.ed.theme && JSON.stringify(next) === JSON.stringify({ background: base.background, text_color: base.text_color, palette: base.palette.slice(0, 3) });
+    state.ed.colors = same ? null : next;
+    renderEditor();
+  });
+  $('#palBar').classList.toggle('changed', state.ed.theme != null || state.ed.colors != null);
+  $('#palBar').classList.toggle('locked', !edEditable());
+}
+
 function edSet(it, value, row, group) {
   let same;
   if (it.kind === 'color') same = String(value).toUpperCase() === String(it.value).toUpperCase();
@@ -907,11 +1045,6 @@ function renderProjectTab(body) {
   cb.onchange = () => setProjectMode(cb.checked ? 'explain' : 'clean');
   row('Magyarázó szöveg', 'Claude a következő chat-kérésnél alakítja át (ez már API-hívás).', mode, true);
 
-  const theme = state.ed.theme ?? d.theme ?? 'settings';
-  const themes = document.createElement('div'); themes.className = 'themes compact';
-  buildThemes(themes, theme, key => { state.ed.theme = key === d.theme ? null : key; renderEditor(); });
-  row('Színséma', 'Háttér, szöveg és fő színek – azonnal, API nélkül.', themes).classList.toggle('changed', state.ed.theme != null);
-
   const speed = state.ed.speed ?? d.speed ?? 1;
   const seg = document.createElement('div'); seg.className = 'seg';
   for (const v of SPEEDS) {
@@ -921,7 +1054,11 @@ function renderProjectTab(body) {
     b.onclick = () => { state.ed.speed = Math.abs(v - (d.speed ?? 1)) < 1e-6 ? null : v; renderEditor(); };
     seg.append(b);
   }
-  row('Lejátszási sebesség', 'Minden animáció és szünet gyorsabb vagy lassabb lesz.', seg).classList.toggle('changed', state.ed.speed != null);
+  row('Lejátszási sebesség', 'Az egész videóra. Jelenetenként a fenti idővonalon állíthatod.', seg).classList.toggle('changed', state.ed.speed != null);
+  const hint = document.createElement('p');
+  hint.className = 'hint';
+  hint.textContent = 'A színpaletta a videó alatt, a jelenetek sebessége és a szünetek az idővonalon állíthatók.';
+  body.appendChild(hint);
 }
 
 function seek(t) {
@@ -939,8 +1076,25 @@ $('#edApply').onclick = () => {
     cmd: 'apply_tweaks', hash: d.hash,
     changes: [...state.ed.changes].map(([id, value]) => ({ id, value })),
     theme: state.ed.theme ?? undefined, speed: state.ed.speed ?? undefined,
+    colors: state.ed.colors ?? undefined, plan: state.ed.plan ?? undefined,
   });
   activity(`Kézi módosítás: ${edPending()} változtatás, renderelés a gépeden, API-hívás nélkül.`);
 };
+
+const timeline = createTimeline($('#timeline'), {
+  video: $('#video'), esc, toast,
+  getData: () => (state.project && state.versions.length && !$('#video').hidden && state.ed.data && !state.ed.data.error) ? state.ed.data : null,
+  getPlan: () => state.ed.plan,
+  setPlan: plan => { state.ed.plan = plan; edTouched(); },
+  editable: edEditable,
+  sendClips: clips => send({ cmd: 'set_clips', clips: clips.map(({ id, scene, offset, gain }) => ({ id, scene, offset, gain })) }),
+  addAudio: async (scene, offset) => {
+    const { open } = await import('@tauri-apps/plugin-dialog');
+    const file = await open({ multiple: false, title: 'Hangalámondás kiválasztása',
+      filters: [{ name: 'Hangfájl', extensions: ['mp3', 'wav', 'm4a', 'aac', 'ogg', 'opus', 'flac', 'webm'] }] });
+    if (file) { toast('Hangfájl betöltése…', 2000); send({ cmd: 'add_audio', path: String(file), scene, offset }); }
+  },
+  seek: t => seek(t),
+});
 
 boot();

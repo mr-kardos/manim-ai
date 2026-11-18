@@ -4,7 +4,8 @@
     scene.py            current working code (may be broken mid-fix)
     versions/v003.py    code of every successful preview render
     renders/v003.mp4    the matching preview video
-    renders/v003.json   its timeline (when each animation starts), for the manual editor
+    renders/v003.json   its timeline (when each animation starts) and scenes, for the editors
+    audio/              narration files added on the scene timeline
     exports/            final high-quality renders
     history.json        conversation (images stripped)
     media/              manim's working directory (cache, partial files)
@@ -29,7 +30,7 @@ def slugify(text: str) -> str:
 class Project:
     def __init__(self, root: Path):
         self.root = root
-        for sub in ("versions", "renders", "exports", "media"):
+        for sub in ("versions", "renders", "exports", "media", "audio"):
             (root / sub).mkdir(parents=True, exist_ok=True)
 
     # --- creation / lookup -------------------------------------------------
@@ -100,6 +101,25 @@ class Project:
         self.options = {**self.options, "theme": value if value in cfg.THEMES else "settings"}
 
     @property
+    def colors(self) -> dict | None:
+        """The project's own colours (palette editor), on top of the theme. None = theme colours."""
+        return cfg.clean_colors(self._meta().get("colors"))
+
+    @colors.setter
+    def colors(self, value: dict | None) -> None:
+        self._set_meta(colors=cfg.clean_colors(value))
+
+    @property
+    def plan(self) -> dict:
+        """Scene timeline edits applied at render time: per-scene speed, pauses after scenes,
+        and the narration audio clips. See render_child (speeds/pauses) and audio.py (clips)."""
+        return clean_plan(self._meta().get("plan"))
+
+    @plan.setter
+    def plan(self, value: dict | None) -> None:
+        self._set_meta(plan=clean_plan(value))
+
+    @property
     def speed(self) -> float:
         """Playback speed applied at render time (2 = everything twice as fast). Manual, no model."""
         try:
@@ -125,7 +145,7 @@ class Project:
         stamp = max((p.stat().st_mtime for p in self.root.iterdir()), default=0)
         return {"id": self.root.name, "title": self.title, "path": str(self.root), "versions": vs,
                 "aspect": self.aspect, "mode": self.mode, "cost": round(self.cost, 4),
-                "options": self.options, "speed": self.speed,
+                "options": self.options, "speed": self.speed, "colors": self.colors, "plan": self.plan,
                 "latest_video": str(self.version_video(vs[-1])) if vs else None, "updated": stamp}
 
     @classmethod
@@ -166,20 +186,32 @@ class Project:
     def versions(self) -> list[int]:
         return sorted(int(p.stem[1:]) for p in (self.root / "versions").glob("v*.py"))
 
-    def save_version(self, video: Path, timeline: list | None = None) -> int:
+    def save_version(self, video: Path, timeline: list | None = None, sections: list | None = None) -> int:
         n = (self.versions() or [0])[-1] + 1
         shutil.copy2(self.scene_file, self.root / "versions" / f"v{n:03d}.py")
         shutil.copy2(video, self.root / "renders" / f"v{n:03d}.mp4")
         (self.root / "renders" / f"v{n:03d}.json").write_text(
-            json.dumps({"timeline": timeline or []}), encoding="utf-8")
+            json.dumps({"timeline": timeline or [], "sections": sections or []}), encoding="utf-8")
         return n
+
+    def _render_info(self, n: int) -> dict:
+        try:
+            return json.loads((self.root / "renders" / f"v{n:03d}.json").read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return {}
 
     def version_timeline(self, n: int) -> list:
         """When each play/wait of version n started in its video (written by render_child)."""
-        try:
-            return json.loads((self.root / "renders" / f"v{n:03d}.json").read_text(encoding="utf-8"))["timeline"]
-        except (OSError, ValueError, KeyError):
-            return []
+        return self._render_info(n).get("timeline") or []
+
+    def version_sections(self, n: int) -> list:
+        """The scenes of version n's video: [{index, name, start, duration, speed, pause}]."""
+        return self._render_info(n).get("sections") or []
+
+    # --- narration audio -------------------------------------------------------
+    @property
+    def audio_dir(self) -> Path:
+        return self.root / "audio"
 
     def current_version(self) -> int | None:
         """The newest version whose code is exactly the current scene.py (None if it was changed)."""
@@ -210,6 +242,38 @@ class Project:
     def save_history(self, messages: list[dict]) -> None:
         (self.root / "history.json").write_text(
             json.dumps(strip_images(messages), ensure_ascii=False, indent=1), encoding="utf-8")
+
+
+def clean_plan(plan) -> dict:
+    """{"speeds": {"<scene index>": x}, "pauses": {"<scene index>": seconds after it},
+        "clips": [{"id", "file", "name", "scene", "offset", "duration", "gain"}]}"""
+    plan = plan if isinstance(plan, dict) else {}
+
+    def nums(d, lo, hi, skip):
+        out = {}
+        for k, v in (d or {}).items() if isinstance(d, dict) else []:
+            try:
+                i, x = int(k), float(v)
+            except (TypeError, ValueError):
+                continue
+            if i >= 0 and x == x and abs(x - skip) > 1e-6:
+                out[str(i)] = round(min(hi, max(lo, x)), 3)
+        return out
+
+    clips = []
+    for c in plan.get("clips") or []:
+        if not isinstance(c, dict) or not isinstance(c.get("file"), str):
+            continue
+        name = Path(c["file"]).name   # only files inside the project's audio folder
+        try:
+            clips.append({"id": str(c.get("id") or name)[:40], "file": name, "name": str(c.get("name") or name)[:120],
+                          "scene": max(0, int(c.get("scene") or 0)), "offset": round(max(0.0, float(c.get("offset") or 0)), 3),
+                          "duration": round(max(0.0, float(c.get("duration") or 0)), 3),
+                          "gain": round(min(4.0, max(0.0, float(c.get("gain", 1) if c.get("gain") is not None else 1))), 3)})
+        except (TypeError, ValueError):
+            continue
+    return {"speeds": nums(plan.get("speeds"), 0.25, 4.0, 1.0),
+            "pauses": nums(plan.get("pauses"), 0.0, 60.0, 0.0), "clips": clips[:50]}
 
 
 def strip_images(messages: list[dict]) -> list[dict]:

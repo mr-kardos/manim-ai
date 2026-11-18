@@ -26,7 +26,7 @@ system keychain.
   that project. The short side is always 8 Manim units.
 - Hungarian notation is built in: decimal comma (enforced for automatic numbers), right angles as
   arc + dot (RightAngle is converted automatically), `\vec{a}` prints underlined, `\overrightarrow{AB}`.
-- 9:16 projects keep TikTok/Reels safe lanes (`SAFE_LANES` in config.py): the model is told the safe
+- 9:16 projects keep TikTok/Reels safe lanes (`SAFE_LANES` in config.py: top 2.5 %, bottom 16 %): the model is told the safe
   area and every preview is checked for content in the lanes; the player shows them as an overlay.
 - Mode per project: full explanation or animation only (switch next to the chat input).
 - Style (text font, colours, notation rules) is global, set in Settings, stored in

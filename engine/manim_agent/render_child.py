@@ -6,9 +6,14 @@ Prints plain-text tracebacks (line numbers point into the scene file), progress 
 (on every change and as a heartbeat every 2 s, so a step that hangs is visible), and a
 final machine-readable line:  @@RESULT {"ok": ..., "video": ..., "error": ..., "timeline": [...]}
 
-The timeline lists every play/wait call with its line in the scene file and its start time and
-length in the video, so the app's manual editor can jump to the moment an object appears.
+The timeline lists every play/wait call with its line in the scene file, its scene, and its start
+time and length in the video, so the app's manual editor can jump to the moment an object appears.
 --speed scales every animation and pause (2 = twice as fast) without touching the code.
+
+Scenes: the video is split into scenes at `self.next_section("name")` calls, or, in code without
+them, at the pauses (a scene ends with its last wait before the next animation). The scene plan in
+MANIM_AGENT_PLAN ({"speeds": {"<i>": x}, "pauses": {"<i>": s}}) speeds scene i up or down and holds
+its last frame for s extra seconds; the result lists the scenes as "sections".
 
 Phases: import (loading Manim), build (running scene code between animations),
 tex (compiling a formula), text (laying out text), animate, wait, combine (writing the video).
@@ -35,8 +40,51 @@ class Progress:
         self.speed = 1.0
         self.scene_file = None
         self.timeline, self.t = [], 0.0
+        # scenes
+        self.named = False            # True: scenes come from next_section(); False: split at waits
+        self.plan_speeds, self.plan_pauses = {}, {}
+        self.sections, self.section = [], None
+        self.after_wait = False       # waits mode: the open scene ends before the next animation
+        self.hold = None              # Scene.wait as Manim defines it, for the inserted pauses
 
-    def record(self, kind, duration):
+    # --- scenes ------------------------------------------------------------------
+    def factor(self):
+        idx = self.section["index"] if self.section else len(self.sections)
+        return self.speed * self.plan_speeds.get(str(idx), 1.0)
+
+    def open_section(self, name=None):
+        idx = len(self.sections)
+        self.section = {"index": idx, "name": name or f"{idx + 1}. jelenet", "start": round(self.t, 3),
+                        "duration": 0.0, "speed": self.plan_speeds.get(str(idx), 1.0), "pause": 0.0}
+        self.sections.append(self.section)
+
+    def close_section(self, scene):
+        sec, self.section, self.after_wait = self.section, None, False
+        if sec is None:
+            return
+        sec["duration"] = round(self.t - sec["start"], 3)
+        pause = self.plan_pauses.get(str(sec["index"]), 0.0)
+        if pause > 0 and self.hold is not None:
+            sec["pause"] = pause
+            self.record("pause", pause, section=sec["index"])
+            with self.lock:
+                self.anim_frames, self.anim_total = 0, max(1, round(pause * self.fps))
+            self.set("wait", f"szünet, {pause:g} mp")
+            self.in_wait = True
+            try:
+                self.hold(scene, pause)
+            finally:
+                self.in_wait = False
+                self.set("build")
+
+    def before_step(self, scene):
+        """Called before every play/wait: opens the scene it belongs to."""
+        if self.after_wait and not self.named:
+            self.close_section(scene)
+        if self.section is None:
+            self.open_section()
+
+    def record(self, kind, duration, section=None):
         line = None
         f = sys._getframe(2)
         while f is not None:
@@ -45,9 +93,12 @@ class Progress:
                 break
             f = f.f_back
         with self.lock:
+            if section is None and self.section is not None:
+                section = self.section["index"]
             if len(self.timeline) < 2000:
-                self.timeline.append({"kind": kind, "line": line, "start": round(self.t, 3),
-                                      "duration": round(duration, 3)})
+                self.timeline.append({"kind": kind, "line": line if kind != "pause" else None,
+                                      "start": round(self.t, 3), "duration": round(duration, 3),
+                                      "section": section})
             self.t += duration
 
     def set(self, phase, detail=""):
@@ -81,6 +132,42 @@ TEX_WRAPPER = __import__("re").compile(r"\\special\{dvisvgm:raw[^}]*\}")   # Man
 def short(text, n=40):
     text = " ".join(str(text).split())
     return text if len(text) <= n else text[: n - 1] + "…"
+
+
+def scene_name(name, idx):
+    name = " ".join(str(name or "").split())
+    return name[:60] if name and name != "unnamed" else f"{idx + 1}. jelenet"
+
+
+def uses_sections(source):
+    """True when the scene marks its parts with self.next_section(...)."""
+    try:
+        tree = ast.parse(source)
+    except SyntaxError:
+        return False
+    return any(isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute) and n.func.attr == "next_section"
+               for n in ast.walk(tree))
+
+
+def read_plan():
+    """Per-scene speeds and pauses from MANIM_AGENT_PLAN (set by renderer.render)."""
+    import os
+    try:
+        plan = json.loads(os.environ.get("MANIM_AGENT_PLAN") or "{}")
+    except ValueError:
+        return {}, {}
+
+    def nums(d):
+        out = {}
+        for k, v in (d or {}).items():
+            try:
+                out[str(int(k))] = float(v)
+            except (TypeError, ValueError):
+                pass
+        return out
+    speeds = {k: min(4.0, max(0.25, v)) for k, v in nums(plan.get("speeds")).items()}
+    pauses = {k: min(60.0, max(0.0, v)) for k, v in nums(plan.get("pauses")).items()}
+    return speeds, pauses
 
 
 def count_animations(source):
@@ -126,11 +213,12 @@ def install_hooks(p: Progress, config) -> None:
         def play(self, *args, **kwargs):
             if p.in_wait:
                 return orig_play(self, *args, **kwargs)
+            p.before_step(self)
             run_time = kwargs.get("run_time")
             if run_time is None:
                 run_time = max([run_time_of(a) for a in args] or [1.0])
-            if p.speed != 1.0:
-                run_time = float(run_time) / p.speed
+            if p.factor() != 1.0:
+                run_time = float(run_time) / p.factor()
                 kwargs["run_time"] = run_time
             p.record("play", float(run_time))
             with p.lock:
@@ -144,8 +232,10 @@ def install_hooks(p: Progress, config) -> None:
         Scene.play = play
 
         orig_wait = Scene.wait
+        p.hold = orig_wait
         def wait(self, duration=1.0, *args, **kwargs):
-            duration = float(duration) / p.speed
+            p.before_step(self)
+            duration = float(duration) / p.factor()
             p.record("wait", duration)
             with p.lock:
                 p.anim += 1
@@ -156,8 +246,20 @@ def install_hooks(p: Progress, config) -> None:
                 return orig_wait(self, duration, *args, **kwargs)
             finally:
                 p.in_wait = False
+                p.after_wait = True
                 p.set("build")
         Scene.wait = wait
+
+        orig_section = Scene.next_section
+        def next_section(self, name="unnamed", *args, **kwargs):
+            if p.named:
+                if p.section is not None and p.t == p.section["start"]:
+                    p.section["name"] = scene_name(name, p.section["index"])   # nothing shown yet: rename
+                else:
+                    p.close_section(self)
+                    p.open_section(scene_name(name, len(p.sections)))
+            return orig_section(self, name, *args, **kwargs)
+        Scene.next_section = next_section
 
         orig_write = SceneFileWriter.write_frame
         def write_frame(self, pixels, *args, **kwargs):
@@ -321,7 +423,8 @@ def main() -> None:
     progress.emit(force=True)
     threading.Thread(target=progress.heartbeat, daemon=True).start()
 
-    result = {"ok": False, "video": None, "error": None, "timeline": []}
+    result = {"ok": False, "video": None, "error": None, "timeline": [], "sections": []}
+    progress.plan_speeds, progress.plan_pauses = read_plan()
     try:
         from manim import config  # the first import can take a while (antivirus scans, caches)
 
@@ -343,15 +446,22 @@ def main() -> None:
         with open(a.scene_file, encoding="utf-8") as f:
             source = f.read()
         progress.anims = count_animations(source)
+        progress.named = uses_sections(source)
         progress.set("build")
         namespace = {"__name__": "scene_module"}
         exec(compile(source, a.scene_file, "exec"), namespace)
 
         scene = namespace["MainScene"]()
+        construct = scene.construct
+        def construct_and_close():
+            construct()
+            progress.close_section(scene)   # the last scene's pause, if any
+        scene.construct = construct_and_close
         scene.render()
         result["ok"] = True
         result["video"] = str(scene.renderer.file_writer.movie_file_path)
         result["timeline"] = progress.timeline
+        result["sections"] = [sec for sec in progress.sections if sec["duration"] > 0 or sec["pause"] > 0]
     except BaseException:  # noqa: BLE001 - report everything back to the agent
         tb = traceback.format_exc()
         result["error"] = tb

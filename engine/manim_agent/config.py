@@ -102,9 +102,9 @@ def save_style(style: dict) -> dict:
 
 
 # --- Safe lanes for vertical (9:16) videos: TikTok / Reels / Shorts draw their UI over these
-# parts of the frame (caption and sound at the bottom, tabs at the top, buttons on the right),
-# as fractions of the frame height / width. Content must stay out of them.
-SAFE_LANES = {"9:16": {"top": 0.10, "bottom": 0.20, "right": 0.12}}
+# parts of the frame (caption and sound at the bottom, a thin tab bar at the top), as fractions of
+# the frame height. Content must stay out of them. The right side is left free on purpose.
+SAFE_LANES = {"9:16": {"top": 0.025, "bottom": 0.16}}
 
 MODES = {
     "explain": ("Full explanation: a title, short on-screen captions that explain each step, and a "
@@ -143,8 +143,24 @@ OPTION_HINTS = {
 OPTION_KEYS = tuple(OPTION_HINTS) + ("theme",)
 
 
-def project_style(theme: str | None) -> dict:
-    """The global style with the project's colour theme applied."""
+def clean_colors(colors) -> dict | None:
+    """A project's own colours ({background, text_color, palette}), validated; None = not set."""
+    import re
+    if not isinstance(colors, dict):
+        return None
+    ok = lambda c: isinstance(c, str) and re.fullmatch(r"#[0-9a-fA-F]{6}", c)  # noqa: E731
+    out = {k: colors[k].upper() for k in ("background", "text_color") if ok(colors.get(k))}
+    pal = [c.upper() for c in (colors.get("palette") or []) if ok(c)][:8]
+    if pal:
+        out["palette"] = pal
+    return out or None
+
+
+def project_style(theme: str | None, colors: dict | None = None) -> dict:
+    """The global style with the project's colour theme and its own colours applied."""
     style = load_style()
     override = THEMES.get(theme or "settings")
-    return {**style, **override} if override else style
+    if override:
+        style = {**style, **override}
+    own = clean_colors(colors)
+    return {**style, **own} if own else style

@@ -7,7 +7,8 @@ render) run on a worker thread, so "cancel" is handled while they run.
 Commands (stdin):
   {"cmd": "list"}
   {"cmd": "new",    "title": "...", "aspect": "9:16", "mode": "explain",
-   "options": {"length": ..., "pace": ..., "theme": ...}}
+   "options": {"length": ..., "pace": ..., "theme": ...},
+   "colors": {"background", "text_color", "palette": [...]}}   colours edited on the start screen
                                                    create + open a project (16:9, 9:16, 1:1, 4:3);
                                                    options from the start screen (config.OPTION_HINTS)
   {"cmd": "set_mode", "mode": "clean"}             explain = full explanation, clean = animation only
@@ -22,7 +23,10 @@ Commands (stdin):
   {"cmd": "set_model", "model": "claude-opus-5-5"}
   {"cmd": "tweaks"}                                 editable values of the current scene (manual editor)
   {"cmd": "apply_tweaks", "hash": "...", "changes": [{"id": ..., "value": ...}],
-   "theme": "board", "speed": 1.5}                  apply the user's own edits and re-render; no API call
+   "theme": "board", "speed": 1.5, "colors": {...},
+   "plan": {"speeds": {"0": 1.5}, "pauses": {"2": 1}}} apply the user's own edits and re-render; no API call
+  {"cmd": "add_audio", "path": "...", "scene": 0, "offset": 0}   narration clip onto the timeline
+  {"cmd": "set_clips", "clips": [{"id", "scene", "offset", "gain"}]}   move / remove clips (no render)
   {"cmd": "cancel"}
 
 Events (stdout): everything Agent.emit produces (text_delta, tool_start,
@@ -79,7 +83,8 @@ class Bridge:
         from .tweaks import TweakError
         try:
             self.agent.apply_manual(msg.get("hash"), msg.get("changes") or [],
-                                    theme=msg.get("theme"), speed=msg.get("speed"))
+                                    theme=msg.get("theme"), speed=msg.get("speed"),
+                                    colors=msg.get("colors"), plan=msg.get("plan"))
         except TweakError as e:
             emit({"type": "manual_failed", "error": str(e)})
             emit(self.agent.tweaks())
@@ -115,7 +120,8 @@ class Bridge:
                 self.agent.model = self.model
             emit({"type": "model", "model": self.model})
             return
-        if self.busy and cmd in ("send", "export", "revert", "new", "open", "code_changed", "apply_tweaks"):
+        if self.busy and cmd in ("send", "export", "revert", "new", "open", "code_changed", "apply_tweaks",
+                                 "add_audio", "set_clips"):
             emit({"type": "error", "message": "Még dolgozom az előző kérésen. Várd meg, vagy nyomd meg a Leállítás gombot."})
             return
         if cmd == "new":
@@ -123,6 +129,7 @@ class Bridge:
             project.aspect = msg.get("aspect") or "16:9"
             project.mode = msg.get("mode") or "explain"
             project.options = msg.get("options") or {}
+            project.colors = msg.get("colors")
             self.opened(project)
             emit({"type": "projects", "items": Project.list_summaries()})
         elif cmd == "open":
@@ -149,6 +156,17 @@ class Bridge:
             emit(self.agent.tweaks())
         elif cmd == "apply_tweaks":
             self.run_in_background(self._apply_tweaks, msg)
+        elif cmd == "add_audio":
+            from .audio import AudioError
+            try:
+                clip = self.agent.add_audio(msg["path"], int(msg.get("scene") or 0), float(msg.get("offset") or 0))
+                emit({"type": "audio_added", "clip": clip})
+            except AudioError as e:
+                emit({"type": "audio_failed", "error": str(e)})
+            emit(self.agent.tweaks())
+        elif cmd == "set_clips":
+            self.agent.set_clips(msg.get("clips") or [])
+            emit(self.agent.tweaks())
         else:
             emit({"type": "error", "message": f"Unknown command: {cmd}"})
 

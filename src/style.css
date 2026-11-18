@@ -179,9 +179,8 @@ dialog { max-height: 90vh; }
 .lane { position: absolute; background: repeating-linear-gradient(45deg, rgba(252, 98, 85, .16) 0 8px, rgba(252, 98, 85, .05) 8px 16px);
         border: 1px dashed rgba(252, 98, 85, .55); display: flex; align-items: center; justify-content: center; }
 .lane span { font-size: 11px; color: #ffd0cb; background: rgba(0, 0, 0, .55); padding: 1px 6px; border-radius: 4px; }
-.lane.top { top: 0; left: 0; right: 0; height: 10%; }
-.lane.bottom { bottom: 0; left: 0; right: 0; height: 20%; align-items: flex-start; padding-top: 8px; }
-.lane.right { top: 10%; bottom: 20%; right: 0; width: 12%; }
+.lane.top { top: 0; left: 0; right: 0; height: 2.5%; }
+.lane.bottom { bottom: 0; left: 0; right: 0; height: 16%; align-items: flex-start; padding-top: 8px; }
 .lane-toggle { display: flex; align-items: center; gap: 6px; color: var(--muted); font-size: 13px; margin-left: auto; cursor: pointer; }
 
 /* explanation mode switch */
@@ -232,7 +231,7 @@ dialog { max-height: 90vh; }
         border-radius: var(--radius); overflow: hidden; border: 1px solid var(--line); container-type: inline-size;
         transition: background .2s; }
 .mock-inner { position: absolute; inset: 5% 6% 4%; display: flex; flex-direction: column; align-items: center; }
-.mock.tall .mock-inner { inset: 11% 14% 21% 4%; }   /* stays out of the safe lanes, like the real videos */
+.mock.tall .mock-inner { inset: 4% 5% 17%; }   /* stays out of the safe lanes, like the real videos */
 .mock-title { font-size: 6.5cqw; line-height: 1.1; text-align: center; }
 .mock.tall .mock-title { font-size: 8cqw; }
 .mock-fig { flex: 1; min-height: 0; width: 100%; margin: 3% 0; }
@@ -279,7 +278,82 @@ dialog { max-height: 90vh; }
 .ed-input .num input { width: 110px; padding: 6px 9px; }
 .seek { white-space: nowrap; font-variant-numeric: tabular-nums; color: var(--muted); }
 .seek:hover { color: var(--text); }
-.ed-foot { display: flex; align-items: center; gap: 8px; justify-content: flex-end; padding: 10px 14px; border-top: 1px solid var(--line); }
-.ed-foot span { margin-right: auto; color: var(--yellow); font-size: 13px; }
+
+
 
 @media (max-width: 1180px) { .starter-grid { grid-template-columns: 1fr; } .mock-wrap { position: static; } .mock { width: min(100%, calc(40vh * (var(--ar)))); } }
+
+/* ---------- colour palette (start screen and under the preview) ---------- */
+.palette { display: flex; flex-wrap: wrap; gap: 6px 14px; align-items: center; }
+.pal-sw { display: flex; align-items: center; gap: 6px; font-size: 12.5px; color: var(--muted); cursor: pointer; }
+.pal-sw input[type=color] { width: 30px; height: 26px; padding: 0 2px; border-radius: 6px; cursor: pointer; }
+.pal-sw:hover { color: var(--text); }
+.theme-own { align-self: center; font-size: 12px; color: var(--yellow); border: 1px dashed rgba(247, 217, 111, .6); border-radius: 8px; padding: 4px 8px; }
+.palbar { margin-top: 12px; display: flex; flex-wrap: wrap; align-items: center; gap: 10px 16px; padding: 10px 14px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--panel); }
+.palbar.changed { box-shadow: inset 2px 0 0 var(--yellow); }
+.palbar.locked { opacity: .55; pointer-events: none; }
+.palbar .opt-label { margin-right: 4px; }
+
+/* ---------- colours tab: every distinct colour once ---------- */
+.ed-used { display: grid; grid-template-columns: minmax(150px, 30%) minmax(0, 1fr); gap: 12px; align-items: center; padding: 8px; margin-bottom: 4px; border-bottom: 1px solid var(--line); }
+.used-chips { display: flex; flex-wrap: wrap; gap: 8px; }
+.used { display: inline-flex; align-items: center; gap: 4px; font-size: 12px; color: var(--muted); padding: 2px 6px 2px 2px; border: 1px solid var(--line); border-radius: 8px; cursor: pointer; font-variant-numeric: tabular-nums; }
+.used input { width: 30px; height: 24px; padding: 0 2px; border: none; cursor: pointer; }
+.used.changed { border-color: var(--yellow); color: var(--yellow); }
+
+/* ---------- pending manual changes ---------- */
+.pending { position: sticky; bottom: -16px; z-index: 5; display: flex; align-items: center; gap: 10px; margin: 14px -24px -16px; padding: 10px 24px; background: var(--raised); border-top: 1px solid var(--yellow); box-shadow: 0 -6px 18px rgba(0, 0, 0, .3); }
+.pending span { color: var(--yellow); font-size: 13px; font-weight: 600; }
+.pending small { color: var(--muted); font-size: 12px; margin-right: auto; }
+
+/* ---------- scene / audio timeline (video-editor style) ---------- */
+.timeline { margin-top: 12px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--panel); user-select: none; }
+.tl-head { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; padding: 10px 14px; }
+.tl-head h3 { margin: 0; font-size: 19px; }
+.tl-sum { color: var(--muted); font-size: 12.5px; font-variant-numeric: tabular-nums; margin-right: auto; }
+.tl-zoom { display: flex; align-items: center; gap: 4px; color: var(--muted); font-size: 13px; }
+.tl-zoom input { width: 90px; padding: 0; }
+.tl-note { margin: 0 14px 8px; font-size: 12.5px; color: var(--yellow); }
+.tl-scroll { overflow-x: auto; overflow-y: hidden; background: #14171d; border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); }
+.tl-canvas { position: relative; min-width: 100%; padding-bottom: 6px; }
+.tl-ruler { position: relative; height: 24px; border-bottom: 1px solid var(--line); cursor: ew-resize; background: linear-gradient(#1b1f27, #171a21); }
+.tl-ruler span { position: absolute; top: 0; height: 100%; padding: 4px 0 0 4px; font-size: 10.5px; color: var(--muted); border-left: 1px solid #3a4252; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.tl-track { position: relative; height: 54px; margin-top: 6px; }
+.tl-audio { height: 46px; }
+.tl-tag { position: sticky; left: 0; z-index: 3; display: flex; align-items: center; width: 74px; height: 100%; padding-left: 10px; font-size: 11px; text-transform: uppercase; letter-spacing: .05em; color: var(--muted); background: #14171d; border-right: 1px solid var(--line); }
+.tl-clip { position: absolute; top: 0; height: 100%; border-radius: 6px; padding: 6px 10px 0 8px; overflow: hidden; cursor: pointer;
+           background: hsl(var(--hue) 45% 30%); border: 1px solid hsl(var(--hue) 55% 48%); }
+.tl-clip b { display: block; font-size: 12.5px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.tl-clip small { display: block; font-size: 11px; opacity: .75; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.tl-clip.sel { outline: 2px solid var(--text); outline-offset: -1px; }
+.tl-clip.changed { border-color: var(--yellow); box-shadow: inset 0 -3px 0 var(--yellow); }
+.tl-grip { position: absolute; top: 0; right: 0; width: 8px; height: 100%; cursor: ew-resize; background: rgba(255, 255, 255, .12); }
+.tl-grip:hover, .tl-dragging .tl-grip { background: rgba(255, 255, 255, .35); }
+.tl-gap { position: absolute; top: 0; height: 100%; }
+.tl-gap.on { border-radius: 6px; border: 1px dashed #5a6378; background: repeating-linear-gradient(45deg, rgba(152, 161, 178, .18) 0 6px, transparent 6px 12px); overflow: hidden; cursor: pointer; }
+.tl-gap.on span { position: absolute; left: 4px; bottom: 4px; font-size: 10.5px; color: var(--muted); white-space: nowrap; }
+.tl-gap.changed { border-color: var(--yellow); }
+.tl-addgap { position: absolute; top: 50%; left: -9px; transform: translateY(-50%); width: 18px; height: 18px; padding: 0; border-radius: 50%; font-size: 13px; line-height: 1; z-index: 2;
+             opacity: 0; background: var(--raised); border-color: #5a6378; color: var(--text); }
+.tl-video:hover .tl-addgap, .tl-addgap:focus-visible { opacity: .9; }
+.tl-aclip { position: absolute; top: 0; height: 100%; border-radius: 6px; overflow: hidden; cursor: grab; background: rgba(60, 96, 46, .55); border: 1px solid rgba(131, 193, 103, .7); }
+.tl-aclip canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
+.tl-aclip b { position: absolute; left: 6px; top: 3px; font-size: 11px; font-weight: 600; text-shadow: 0 1px 2px #000; white-space: nowrap; pointer-events: none; }
+.tl-aclip.sel { outline: 2px solid var(--text); outline-offset: -1px; }
+.tl-aclip.missing { background: rgba(252, 98, 85, .2); border-color: var(--red); }
+.tl-dragging, .tl-dragging * { cursor: ew-resize !important; }
+.tl-empty { position: absolute; left: 84px; right: 10px; top: 4px; bottom: 4px; border: 1px dashed #4a5366; background: transparent; color: var(--muted); font-size: 12.5px; text-align: left; }
+.tl-empty:hover { color: var(--text); border-color: var(--green); }
+.tl-end { position: absolute; top: 24px; bottom: 0; width: 0; border-left: 1px dashed rgba(252, 98, 85, .7); pointer-events: none; }
+.tl-playhead { position: absolute; top: 0; bottom: 0; width: 0; pointer-events: none; z-index: 4; }
+.tl-playhead::before { content: ''; position: absolute; top: 0; bottom: 0; left: -1px; width: 2px; background: var(--yellow); }
+.tl-playhead i { position: absolute; top: 0; left: -6px; border: 6px solid transparent; border-top: 8px solid var(--yellow); }
+.timeline.locked .tl-track { opacity: .55; }
+.tl-inspector { padding: 10px 14px 12px; display: grid; gap: 8px; min-height: 48px; }
+.tl-inspector .hint { margin: 0; }
+.tl-i-title b { font-weight: 600; margin-right: 8px; }
+.tl-i-title small { color: var(--muted); font-size: 12.5px; }
+.tl-i-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.tl-i-row > span { width: 110px; color: var(--muted); font-size: 13px; }
+.tl-i-row input[type=number] { width: 84px; padding: 4px 8px; }
+.tl-i-row small { color: var(--muted); font-size: 12px; }

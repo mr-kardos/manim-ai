@@ -26,6 +26,7 @@ class RenderResult:
     log_tail: list[str] = field(default_factory=list)
     seconds: float = 0.0
     timeline: list[dict] = field(default_factory=list)
+    sections: list[dict] = field(default_factory=list)
 
     def error_report(self, max_lines: int = 60) -> str:
         """Compact error text for the model: the traceback plus relevant log lines."""
@@ -58,6 +59,7 @@ def _child_env() -> dict[str, str]:
 def render(scene_file: Path, media_dir: Path, quality: str = cfg.PREVIEW_QUALITY,
            timeout: float | None = cfg.PREVIEW_TIMEOUT_S, output_name: str = "MainScene",
            aspect: str = "16:9", style: dict | None = None, speed: float = 1.0,
+           plan: dict | None = None,
            on_log: LogFn | None = None,
            on_progress: Callable[[dict], None] | None = None,
            on_start: Callable[[subprocess.Popen], None] | None = None) -> RenderResult:
@@ -67,6 +69,8 @@ def render(scene_file: Path, media_dir: Path, quality: str = cfg.PREVIEW_QUALITY
     env = _child_env()
     if style is not None:   # the project's style (theme applied); otherwise the child reads style.json
         env["MANIM_AGENT_STYLE"] = json.dumps(style, ensure_ascii=False)
+    if plan:   # per-scene speeds and pauses (render_child.read_plan)
+        env["MANIM_AGENT_PLAN"] = json.dumps({"speeds": plan.get("speeds") or {}, "pauses": plan.get("pauses") or {}})
     start = time.monotonic()
     proc = subprocess.Popen(
         # stdin=DEVNULL is essential on Windows: inheriting the engine's stdin pipe (which the
@@ -125,7 +129,7 @@ def render(scene_file: Path, media_dir: Path, quality: str = cfg.PREVIEW_QUALITY
         return RenderResult(False, error="Render stopped.", log_tail=log[-80:], seconds=elapsed)
     if payload and payload.get("ok") and payload.get("video") and Path(payload["video"]).exists():
         return RenderResult(True, video=Path(payload["video"]), log_tail=log[-80:], seconds=elapsed,
-                            timeline=payload.get("timeline") or [])
+                            timeline=payload.get("timeline") or [], sections=payload.get("sections") or [])
     err = (payload or {}).get("error") or f"Render process exited with code {proc.returncode}."
     return RenderResult(False, error=err, log_tail=log[-80:], seconds=elapsed)
 

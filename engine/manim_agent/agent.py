@@ -12,6 +12,7 @@ import time
 from importlib import resources
 from typing import Any, Callable
 
+from . import audio
 from . import config as cfg
 from . import tweaks
 from .project import Project, strip_images
@@ -169,13 +170,13 @@ class Agent:
                          "and size titles to the narrow width (check `width` and scale down if needed).")
         lanes = cfg.SAFE_LANES.get(self.project.aspect)
         if lanes:
-            top, bottom = fh / 2 - lanes["top"] * fh - 0.3, -fh / 2 + lanes["bottom"] * fh + 0.3
-            left, right = -fw / 2 + 0.4, fw / 2 - lanes["right"] * fw - 0.3
+            top, bottom = fh / 2 - lanes.get("top", 0) * fh - 0.3, -fh / 2 + lanes.get("bottom", 0) * fh + 0.3
+            left, right = -fw / 2 + 0.4, fw / 2 - lanes.get("right", 0) * fw - 0.4
+            covered = [f"the {k} {lanes[k]:.1%}".replace(".0%", "%") for k in ("top", "bottom", "right") if lanes.get(k)]
             lines.append(
-                f"SAFE AREA (mandatory): TikTok/Reels/Shorts cover the top {lanes['top']:.0%}, the bottom "
-                f"{lanes['bottom']:.0%} and the right {lanes['right']:.0%} of the frame with their own buttons and "
-                f"captions. Keep EVERY object, including titles and labels, within x ∈ [{left:.1f}, {right:.1f}], "
-                f"y ∈ [{bottom:.1f}, {top:.1f}]. Centre the composition around ({(left + right) / 2:.1f}; "
+                f"SAFE AREA (mandatory): TikTok/Reels/Shorts cover {' and '.join(covered)} of the frame with their "
+                f"own buttons and captions. Keep EVERY object, including titles and labels, within x ∈ [{left:.1f}, "
+                f"{right:.1f}], y ∈ [{bottom:.1f}, {top:.1f}]. Centre the composition around ({(left + right) / 2:.1f}; "
                 f"{(top + bottom) / 2:.1f}), not ORIGIN. The app checks every preview for content in these lanes.")
         lines += ["", "Mode: " + cfg.MODES.get(self.project.mode, cfg.MODES["explain"])]
         opts = self.project.options
@@ -192,7 +193,7 @@ class Agent:
             lines.append("- Formulas compile with XeLaTeX in TeX Gyre Bonum Math (applied automatically): "
                          "accented letters work inside \\text{...}; do not load packages or change the TeX template.")
         if pal:
-            names = ["main objects", "secondary objects", "highlights"]
+            names = ["main objects", "secondary objects", "highlights", "extra", "extra"]
             lines.append("- Colour roles, used consistently: " + ", ".join(
                 f'{names[i] if i < len(names) else "extra"}: ManimColor("{c}")' for i, c in enumerate(pal)) + ".")
         if st.get("notation", "").strip():
@@ -200,13 +201,14 @@ class Agent:
         return "\n".join(lines)
 
     def style(self) -> dict:
-        """The style used for this project: Settings plus the project's colour theme."""
-        return cfg.project_style(self.project.theme)
+        """The style used for this project: Settings plus the project's colour theme and own colours."""
+        return cfg.project_style(self.project.theme, self.project.colors)
 
     def _render(self, quality: str = cfg.PREVIEW_QUALITY, **kwargs):
-        """Render the current scene file with the project's canvas, style and speed."""
+        """Render the current scene file with the project's canvas, style, speed and scene plan."""
         return render(self.project.scene_file, self.project.media_dir, quality=quality,
                       aspect=self.project.aspect, style=self.style(), speed=self.project.speed,
+                      plan=self.project.plan,
                       on_log=lambda l: self.emit({"type": "render_log", "line": l}),
                       on_progress=lambda p: self.emit({"type": "render_progress", **p}), **kwargs)
 
@@ -215,30 +217,101 @@ class Agent:
         version = self.project.current_version()
         timeline = self.project.version_timeline(version) if version else []
         data = tweaks.extract(self.project.read_code(), timeline)
+        st = self.style()
         return {"type": "tweaks", "version": version, "theme": self.project.theme,
-                "speed": self.project.speed, **data}
+                "speed": self.project.speed, "colors": self.project.colors,
+                "style_colors": {"background": st.get("background"), "text_color": st.get("text_color"),
+                                 "palette": list(st.get("palette") or [])},
+                "plan": self.project.plan, "sections": self.project.version_sections(version) if version else [],
+                "clips": self.clip_info(), **data}
+
+    def clip_info(self) -> dict:
+        """Waveform and length of every narration clip, by clip id (for the timeline)."""
+        out = {}
+        for c in self.project.plan["clips"]:
+            try:
+                out[c["id"]] = {**audio.probe(self.project.audio_dir / c["file"]),
+                                "url": str(self.project.audio_dir / c["file"])}
+            except (audio.AudioError, OSError):
+                out[c["id"]] = {"missing": True}
+        return out
+
+    def add_audio(self, path: str, scene: int = 0, offset: float = 0.0) -> dict:
+        """Copies a narration file into the project and puts it on the timeline."""
+        info = audio.import_file(self.project.audio_dir, path)
+        clip = {"id": info["file"], "file": info["file"], "name": info["name"], "scene": scene,
+                "offset": offset, "duration": info["duration"], "gain": 1}
+        plan = self.project.plan
+        plan["clips"].append(clip)
+        self.project.plan = plan
+        return clip
+
+    def set_clips(self, clips: list[dict]) -> None:
+        """Moves, changes or removes narration clips. No re-render: the preview plays them live."""
+        plan = self.project.plan
+        known = {c["id"]: c for c in plan["clips"]}
+        plan["clips"] = [{**known[c["id"]], **{k: c[k] for k in ("scene", "offset", "gain") if k in c}}
+                         for c in clips if isinstance(c, dict) and c.get("id") in known]
+        self.project.plan = plan
+        for gone in set(known) - {c["id"] for c in plan["clips"]}:
+            for f in (self.project.audio_dir / known[gone]["file"],
+                      self.project.audio_dir / (known[gone]["file"] + ".peaks.json")):
+                f.unlink(missing_ok=True)
+
+    def _remap_colors(self, code: str, old: dict, new: dict, changes: list[dict]) -> list[dict]:
+        """When the palette or text colour changes, literal uses of the old colours in the code
+        (the model writes palette colours as ManimColor("#...")) follow them, unless edited by hand."""
+        mapping = {}
+        for o, n in zip(old.get("palette") or [], new.get("palette") or []):
+            if o and n and o.upper() != n.upper():
+                mapping.setdefault(o.upper(), n.upper())
+        if old.get("text_color") and new.get("text_color") and old["text_color"].upper() != new["text_color"].upper():
+            mapping.setdefault(old["text_color"].upper(), new["text_color"].upper())
+        if not mapping:
+            return changes
+        taken = {c.get("id") for c in changes}
+        extra = [{"id": it["id"], "value": mapping[str(it["value"]).upper()]}
+                 for it in tweaks.extract(code).get("items", [])
+                 if it["kind"] == "color" and it["id"] not in taken and str(it["value"]).upper() in mapping]
+        return list(changes) + extra
 
     def apply_manual(self, code_hash: str | None, changes: list[dict], theme: str | None = None,
-                     speed: float | None = None) -> None:
+                     speed: float | None = None, colors: dict | None = None, plan: dict | None = None) -> None:
         """The user's own edits from the editor: patch the literals, re-render, save a version.
-        Uses no API tokens; the model only gets a short note with the next message."""
+        Uses no API tokens; the model only gets a short note with the next message.
+        colors: the project's own colours ({} = back to the theme); plan: scene speeds and pauses."""
         self._cancel.clear()
         old_code = self.project.read_code()
-        notes: list[str] = []
-        code = old_code
-        if changes:
-            if code_hash and code_hash != tweaks.code_hash(old_code):
-                raise tweaks.TweakError("A kód közben megváltozott. Nyisd meg újra a szerkesztőt.")
-            code, notes = tweaks.apply(old_code, changes)
-            check = check_code(code)
-            if not check.ok:
-                raise tweaks.TweakError("A módosított kód nem ment át a biztonsági ellenőrzésen:\n" + check.message())
-        old_theme, old_speed = self.project.theme, self.project.speed
+        if changes and code_hash and code_hash != tweaks.code_hash(old_code):
+            raise tweaks.TweakError("A kód közben megváltozott. Nyisd meg újra a szerkesztőt.")
+        old_theme, old_speed, old_colors, old_plan = (self.project.theme, self.project.speed,
+                                                      self.project.colors, self.project.plan)
+        old_style = self.style()
         if theme is not None and theme != old_theme:
             self.project.theme = theme
+        if colors is not None:
+            self.project.colors = colors or None
         if speed is not None and abs(float(speed) - old_speed) > 1e-6:
             self.project.speed = float(speed)
-        if code == old_code and (self.project.theme, self.project.speed) == (old_theme, old_speed):
+        if plan is not None:
+            self.project.plan = {**old_plan, "speeds": plan.get("speeds") or {}, "pauses": plan.get("pauses") or {}}
+        changes = self._remap_colors(old_code, old_style, self.style(), changes or [])
+
+        notes: list[str] = []
+        code = old_code
+        try:
+            if changes:
+                code, notes = tweaks.apply(old_code, changes)
+                check = check_code(code)
+                if not check.ok:
+                    raise tweaks.TweakError("A módosított kód nem ment át a biztonsági ellenőrzésen:\n" + check.message())
+        except tweaks.TweakError:
+            self.project.theme, self.project.speed = old_theme, old_speed
+            self.project.colors, self.project.plan = old_colors, old_plan
+            raise
+        settings_same = (self.project.theme, self.project.speed, self.project.colors, self.project.plan) == \
+            (old_theme, old_speed, old_colors, old_plan)
+        if code == old_code and settings_same:
             self.emit({"type": "manual_done", "changed": False})
             return
 
@@ -250,6 +323,7 @@ class Agent:
             # put everything back: a manual edit must never leave a broken project behind
             self.project.write_code(old_code)
             self.project.theme, self.project.speed = old_theme, old_speed
+            self.project.colors, self.project.plan = old_colors, old_plan
             if self._cancel.is_set():
                 self.emit({"type": "cancelled"})
             else:
@@ -258,7 +332,7 @@ class Agent:
             self.emit(self.tweaks())
             return
 
-        version = self.project.save_version(res.video, res.timeline)
+        version = self.project.save_version(res.video, res.timeline, res.sections)
         duration = sum(e["duration"] for e in res.timeline) or sample_frames(res.video, fractions=())[1]
         self.emit({"type": "render_done", "version": version, "seconds": round(res.seconds, 1),
                    "duration": round(duration, 1), "video": str(self.project.version_video(version)),
@@ -266,8 +340,13 @@ class Agent:
         if notes:
             self._notes.append(f"The user edited values by hand in the app's editor (version {version}). "
                                "Keep these changes unless asked otherwise:\n- " + "\n- ".join(notes))
-        if theme is not None and self.project.theme != old_theme:
-            self._notes.append("The user changed the project's colour theme; the new colours are in 'This project'.")
+        if (self.project.theme, self.project.colors) != (old_theme, old_colors):
+            self._notes.append("The user changed the project's colours; the new colours are in 'This project'. "
+                               "Literal uses of the old palette colours in the code were updated to match.")
+        if (self.project.plan["speeds"], self.project.plan["pauses"]) != (old_plan["speeds"], old_plan["pauses"]):
+            self._notes.append("The user set per-scene speeds and pauses on the app's timeline. The app applies them "
+                               "at render time, so do not imitate them in the code. Keep the self.next_section(...) "
+                               "calls and their order, so the settings stay with the right scenes.")
         self.emit({"type": "manual_done", "changed": True, "version": version})
         self.emit(self.tweaks())
 
@@ -293,9 +372,10 @@ class Agent:
         for f in frames:
             img = Image.open(io.BytesIO(base64.b64decode(f.png_b64))).convert("RGB")
             w, h = img.size
-            boxes = {"top": (0, 0, w, int(h * lanes["top"])),
-                     "bottom": (0, int(h * (1 - lanes["bottom"])), w, h),
-                     "right": (int(w * (1 - lanes["right"])), 0, w, h)}
+            boxes = {"top": (0, 0, w, int(h * lanes.get("top", 0))),
+                     "bottom": (0, int(h * (1 - lanes.get("bottom", 0))), w, h),
+                     "right": (int(w * (1 - lanes.get("right", 0))), 0, w, h)}
+            boxes = {k: b for k, b in boxes.items() if lanes.get(k) and b[2] > b[0] and b[3] > b[1]}
             for name, box in boxes.items():
                 region = img.crop(box)
                 px = list(region.getdata())
@@ -348,8 +428,21 @@ class Agent:
             return
         if res.ok and res.video:
             dest = self.project.root / "exports" / res.video.name
-            shutil.copy2(res.video, dest)
-            self.emit({"type": "export_done", "video": str(dest), "seconds": round(res.seconds, 1)})
+            clips = [c for c in self.project.plan["clips"] if (self.project.audio_dir / c["file"]).exists()]
+            if clips:
+                self.emit({"type": "render_progress", "phase": "audio", "anim": 0})
+                starts = audio.clip_starts(clips, res.sections)
+                try:
+                    audio.mux(res.video, [(self.project.audio_dir / c["file"], t, c.get("gain", 1))
+                                          for c, t in zip(clips, starts)], dest)
+                except Exception as e:  # noqa: BLE001 - still give the user the silent video
+                    shutil.copy2(res.video, dest)
+                    self.emit({"type": "error", "message": f"A hangsávot nem sikerült a videóhoz keverni ({e}). "
+                                                           "A videó hang nélkül készült el."})
+            else:
+                shutil.copy2(res.video, dest)
+            self.emit({"type": "export_done", "video": str(dest), "seconds": round(res.seconds, 1),
+                       "audio": bool(clips)})
         else:
             self.emit({"type": "error", "message": "Final render failed:\n" + res.error_report(30)})
 
@@ -425,7 +518,7 @@ class Agent:
             return False, _error_result(tu["id"], "Render FAILED. The code was saved, so you can fix it with "
                                         "edit_scene.\n\n" + res.error_report() + self._budget_note(failures + 1))
 
-        version = self.project.save_version(res.video, res.timeline)
+        version = self.project.save_version(res.video, res.timeline, res.sections)
         frames, duration = sample_frames(res.video)
         lane_warning = self._check_safe_lanes(frames)
         self.emit({"type": "render_done", "version": version, "seconds": round(res.seconds, 1),
