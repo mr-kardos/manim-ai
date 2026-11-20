@@ -11,7 +11,7 @@ Matekos Doksi and Prezi (same Tauri + vanilla JS + Vite stack, same NSIS/univers
 
 This file replaces a long claude.ai planning/building conversation; everything decided there is below.
 
-## Current status (v0.1.10)
+## Current status (v0.1.11)
 
 - **Fixed in `0cbe10f`; the Windows and macOS builds both passed and v0.1.8 is published as a prerelease.** Cause: commit `5fdda46` (v0.1.8) put the v0.1.8
   files flattened into the repo ROOT, while `src-tauri/`, `engine/` and `src/` still held v0.1.7
@@ -102,11 +102,28 @@ Models: `claude-sonnet-5-5` (default), `claude-opus-5-5`. Manim pinned to 0.22.1
 - Side panels are resizable by dragging their inner edge (widths in localStorage, double-click resets).
   Projects can be pinned (meta.json `pinned`, listed first) and deleted; deleting moves the folder to
   "Törölt projektek" next to the projects folder rather than erasing it.
+- Sliders, checkboxes and radios use the accent colour (global `accent-color` + styled range track;
+  main.js paintRange sets the filled part). The timeline play/pause button is a round accent circle.
 - Progress bars: overall install progress on the setup page (only LaTeX reports a real %, the other
   steps creep forward by time) and a render progress bar on the live status line in the chat.
 - Undo/redo (↶ ↷, Ctrl+Z, Ctrl+Y / Ctrl+Shift+Z) covers the pending editor/palette/timeline state and
   the audio clips (removed clips keep their files so undo can restore them). History clears when the
   changes are rendered. The colour palette lives at the top of the editor's Színek tab.
+- Timeline editing: ✂ Vágó blade tool (C) cuts the clicked clip, S / "Vágás itt" cuts the selected clips
+  (or everything under the playhead) at the playhead, Delete removes, Shift/Ctrl+click multi-selects.
+  Scenes are not cuttable (they come from the code). A cut piece is a new item with the same file and
+  id `<id>~xxxxx`; the engine accepts unknown ids when their file exists. Timeline undo/redo has its own
+  ↶ ↷ buttons; clip saves are optimistic in the UI (main.js sendMedia) so quick steps never race.
+- Overlay video track ("Fedővideó", plan `overlays`, files in `<project>/overlay/`): position x/y/w
+  (fractions of the frame), optional chroma key (key_color, key_tol). Its sound becomes an audio clip
+  with `src: "overlay"` and `link` ↔ the overlay; linked items always move, cut, trim and delete together.
+  Preview draws overlays on a canvas over the video (timeline.js keyImage); export composites them with
+  x264 in audio.compose using the same key formula (audio.key_alpha). Keep the two formulas in sync.
+- Right-angle dot always takes the arc colour, also after set_color/set_stroke (render_child).
+- Fewer paid render rounds: render_child.LayoutCheck reports overlapping text/formulas and objects
+  outside the frame after every play(); the tool result lists them and asks for ONE combined fix, or
+  tells the model to reply when nothing is wrong. Review frames are taken at the end of every scene.
+  Calls use `output_config.effort` = config.EFFORT ("high", env MANIM_AGENT_EFFORT); MAX_TOKENS 32000.
 - Manual editor names objects in plain Hungarian (tweaks.describe: class/method → "Kör", text content,
   variable name) and lists every colour literal in the code; the Colours tab can swap one colour
   everywhere at once. Palette, timeline and editor changes share one sticky "Előnézet frissítése" bar.

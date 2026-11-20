@@ -235,6 +235,15 @@ class Project:
     def audio_dir(self) -> Path:
         return self.root / "audio"
 
+    @property
+    def overlay_dir(self) -> Path:
+        """Videos of the overlay track (e.g. a green-screen speaker)."""
+        return self.root / "overlay"
+
+    def clip_path(self, clip: dict) -> Path:
+        """File of an audio clip: its own file in audio/, or the sound of an overlay video."""
+        return (self.overlay_dir if clip.get("src") == "overlay" else self.audio_dir) / clip["file"]
+
     def current_version(self) -> int | None:
         """The newest version whose code is exactly the current scene.py (None if it was changed)."""
         code = self.read_code()
@@ -266,9 +275,29 @@ class Project:
             json.dumps(strip_images(messages), ensure_ascii=False, indent=1), encoding="utf-8")
 
 
+def _num(v, lo, hi, default):
+    try:
+        x = float(v if v is not None else default)
+    except (TypeError, ValueError):
+        x = default
+    return round(min(hi, max(lo, x if x == x else default)), 4)
+
+
+def _placement(c: dict) -> dict:
+    """Where an item sits on the timeline: scene + offset, crop (trim_start, length; 0 = to the end)."""
+    return {"scene": max(0, int(c.get("scene") or 0)), "offset": round(max(0.0, float(c.get("offset") or 0)), 3),
+            "duration": round(max(0.0, float(c.get("duration") or 0)), 3),
+            "trim_start": round(max(0.0, float(c.get("trim_start") or 0)), 3),
+            "length": round(max(0.0, float(c.get("length") or 0)), 3)}
+
+
 def clean_plan(plan) -> dict:
     """{"speeds": {"<scene index>": x}, "pauses": {"<scene index>": seconds after it},
-        "clips": [{"id", "file", "name", "scene", "offset", "duration", "gain", "trim_start", "length"}]}"""
+        "clips": [{"id", "file", "name", "scene", "offset", "duration", "gain", "trim_start", "length",
+                   "src" ("overlay": the sound of an overlay video), "link" (id of that overlay)}],
+        "overlays": [{"id", "file", "name", "scene", "offset", "duration", "trim_start", "length", "link",
+                      "x", "y" (centre, 0-1 of the frame), "w" (width, 0-1 of the frame width),
+                      "key" (chroma key on), "key_color", "key_tol" (0-1)}]}"""
     plan = plan if isinstance(plan, dict) else {}
 
     def nums(d, lo, hi, skip):
@@ -286,19 +315,38 @@ def clean_plan(plan) -> dict:
     for c in plan.get("clips") or []:
         if not isinstance(c, dict) or not isinstance(c.get("file"), str):
             continue
-        name = Path(c["file"]).name   # only files inside the project's audio folder
+        name = Path(c["file"]).name   # only files inside the project's audio / overlay folder
         try:
-            clips.append({"id": str(c.get("id") or name)[:40], "file": name, "name": str(c.get("name") or name)[:120],
-                          "scene": max(0, int(c.get("scene") or 0)), "offset": round(max(0.0, float(c.get("offset") or 0)), 3),
-                          "duration": round(max(0.0, float(c.get("duration") or 0)), 3),
-                          "gain": round(min(4.0, max(0.0, float(c.get("gain", 1) if c.get("gain") is not None else 1))), 3),
-                          # crop: skip the first trim_start seconds of the file, play `length` s (0 = to the end)
-                          "trim_start": round(max(0.0, float(c.get("trim_start") or 0)), 3),
-                          "length": round(max(0.0, float(c.get("length") or 0)), 3)})
+            clip = {"id": str(c.get("id") or name)[:80], "file": name, "name": str(c.get("name") or name)[:120],
+                    **_placement(c), "gain": _num(c.get("gain"), 0.0, 4.0, 1.0)}
         except (TypeError, ValueError):
             continue
+        if c.get("src") == "overlay":
+            clip["src"] = "overlay"
+        if c.get("link"):
+            clip["link"] = str(c["link"])[:80]
+        clips.append(clip)
+
+    overlays = []
+    for o in plan.get("overlays") or []:
+        if not isinstance(o, dict) or not isinstance(o.get("file"), str):
+            continue
+        name = Path(o["file"]).name
+        color = str(o.get("key_color") or "#00FF00")
+        if not (len(color) == 7 and color.startswith("#")):
+            color = "#00FF00"
+        try:
+            ov = {"id": str(o.get("id") or name)[:80], "file": name, "name": str(o.get("name") or name)[:120],
+                  **_placement(o), "x": _num(o.get("x"), -0.5, 1.5, 0.82), "y": _num(o.get("y"), -0.5, 1.5, 0.72),
+                  "w": _num(o.get("w"), 0.05, 1.0, 0.3), "key": bool(o.get("key", False)),
+                  "key_color": color.upper(), "key_tol": _num(o.get("key_tol"), 0.0, 1.0, 0.35)}
+        except (TypeError, ValueError):
+            continue
+        if o.get("link"):
+            ov["link"] = str(o["link"])[:80]
+        overlays.append(ov)
     return {"speeds": nums(plan.get("speeds"), 0.25, 4.0, 1.0),
-            "pauses": nums(plan.get("pauses"), 0.0, 60.0, 0.0), "clips": clips[:50]}
+            "pauses": nums(plan.get("pauses"), 0.0, 60.0, 0.0), "clips": clips[:100], "overlays": overlays[:30]}
 
 
 def strip_images(messages: list[dict]) -> list[dict]:

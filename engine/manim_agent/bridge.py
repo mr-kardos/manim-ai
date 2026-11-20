@@ -26,7 +26,8 @@ Commands (stdin):
    "theme": "board", "speed": 1.5, "colors": {...},
    "plan": {"speeds": {"0": 1.5}, "pauses": {"2": 1}}} apply the user's own edits and re-render; no API call
   {"cmd": "add_audio", "path": "...", "scene": 0, "offset": 0}   narration clip onto the timeline
-  {"cmd": "set_clips", "clips": [{"id", "scene", "offset", "gain"}]}   move / remove clips (no render)
+  {"cmd": "add_overlay", "path": "...", "scene": 0, "offset": 0}  video onto the overlay track (+ its sound)
+  {"cmd": "set_clips", "clips": [...], "overlays": [...]}   move / cut / crop / remove items (no render)
   {"cmd": "pin", "project": "path", "pinned": true}   keep a project at the top of the list
   {"cmd": "delete_project", "project": "path"}     move it to "Törölt projektek" (recoverable by hand)
   {"cmd": "cancel"}
@@ -143,7 +144,7 @@ class Bridge:
             emit({"type": "model", "model": self.model})
             return
         if self.busy and cmd in ("send", "export", "revert", "new", "open", "code_changed", "apply_tweaks",
-                                 "add_audio", "set_clips"):
+                                 "add_audio", "add_overlay", "set_clips"):
             emit({"type": "error", "message": "Még dolgozom az előző kérésen. Várd meg, vagy nyomd meg a Leállítás gombot."})
             return
         if cmd == "new":
@@ -186,8 +187,16 @@ class Bridge:
             except AudioError as e:
                 emit({"type": "audio_failed", "error": str(e)})
             emit(self.agent.tweaks())
+        elif cmd == "add_overlay":
+            from .audio import AudioError
+            try:
+                ov = self.agent.add_overlay(msg["path"], int(msg.get("scene") or 0), float(msg.get("offset") or 0))
+                emit({"type": "overlay_added", "overlay": ov})
+            except AudioError as e:
+                emit({"type": "audio_failed", "error": str(e)})
+            emit(self.agent.tweaks())
         elif cmd == "set_clips":
-            self.agent.set_clips(msg.get("clips") or [])
+            self.agent.set_clips(msg.get("clips") or [], msg.get("overlays"))
             emit(self.agent.tweaks())
         else:
             emit({"type": "error", "message": f"Unknown command: {cmd}"})

@@ -23,7 +23,7 @@
 
 * { box-sizing: border-box; }
 html, body { margin: 0; height: 100%; }
-html { color-scheme: dark; background: var(--bg); }
+html { color-scheme: dark; background: var(--bg); accent-color: var(--accent); }
 body { background: var(--bg); color: var(--text); font: 14px/1.5 var(--ui); overflow: hidden; }
 .serif { font-family: var(--serif); font-weight: 400; }
 [hidden] { display: none !important; }
@@ -41,6 +41,19 @@ button.danger { color: var(--red); }
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 input, select, textarea { font: inherit; color: var(--text); background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; }
 input:focus, select:focus, textarea:focus { outline: none; border-color: var(--accent); }
+/* sliders, checkboxes, radios in the accent colour everywhere */
+input[type=checkbox], input[type=radio] { accent-color: var(--accent); width: 15px; height: 15px; padding: 0; margin: 0; cursor: pointer; }
+input[type=range] { -webkit-appearance: none; appearance: none; background: transparent; border: 0; padding: 0; height: 18px; cursor: pointer; accent-color: var(--accent);
+                    --fill: var(--accent); }
+input[type=range]::-webkit-slider-runnable-track { height: 4px; border-radius: 2px; background: linear-gradient(var(--fill), var(--fill)) 0 / var(--pct, 50%) 100% no-repeat, var(--line); }
+input[type=range]::-webkit-slider-thumb { -webkit-appearance: none; width: 14px; height: 14px; margin-top: -5px; border-radius: 50%; background: var(--accent); border: 2px solid var(--bg); box-shadow: 0 0 0 1px var(--accent); }
+input[type=range]:hover::-webkit-slider-thumb { transform: scale(1.12); }
+input[type=range]:focus { border: 0; }
+input[type=range]:focus-visible::-webkit-slider-thumb { box-shadow: 0 0 0 3px rgba(255, 122, 110, .45); }
+input[type=range]::-moz-range-track { height: 4px; border-radius: 2px; background: var(--line); }
+input[type=range]::-moz-range-progress { height: 4px; border-radius: 2px; background: var(--accent); }
+input[type=range]::-moz-range-thumb { width: 12px; height: 12px; border-radius: 50%; background: var(--accent); border: 2px solid var(--bg); }
+progress { accent-color: var(--accent); }
 
 /* ---------- setup ---------- */
 .setup { height: 100%; display: grid; place-items: center; padding: 24px; overflow: auto; }
@@ -321,6 +334,19 @@ dialog { max-height: 90vh; }
 .tl-ruler span { position: absolute; top: 0; height: 100%; padding: 4px 0 0 4px; font-size: 10.5px; color: var(--muted); border-left: 1px solid #3a4252; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .tl-track { position: relative; height: 54px; margin-top: 6px; }
 .tl-audio { height: 46px; }
+.tl-over { height: 40px; }
+.tl-over .tl-empty:hover { border-color: #b28cde; }
+.tl-tools { display: flex; gap: 6px; }
+.tl-tools button.on { border-color: var(--accent); color: var(--text); background: rgba(255, 122, 110, .15); }
+.tl-canvas.blade .tl-aclip, .tl-canvas.blade .tl-aclip * { cursor: crosshair; }
+.tl-blade-line { position: absolute; top: 24px; bottom: 0; width: 0; border-left: 2px solid var(--accent); pointer-events: none; z-index: 5; }
+.tl-check { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; cursor: pointer; }
+.tl-i-row input[type=color] { width: 34px; height: 26px; padding: 0 2px; border-radius: 6px; cursor: pointer; }
+.tl-i-row input[type=range] { width: 130px; }
+/* overlay videos drawn over the preview (timeline.js drawOverlays) */
+.ov-layer { position: absolute; z-index: 1; pointer-events: none; }
+.lanes { z-index: 2; }
+.working { z-index: 3; }
 .tl-tag { position: sticky; left: 0; z-index: 3; display: flex; align-items: center; width: 74px; height: 100%; padding-left: 10px; font-size: 11px; text-transform: uppercase; letter-spacing: .05em; color: var(--muted); background: #14171d; border-right: 1px solid var(--line); }
 .tl-clip { position: absolute; top: 0; height: 100%; border-radius: 6px; padding: 6px 10px 0 8px; overflow: hidden; cursor: pointer;
            background: hsl(var(--hue) 45% 30%); border: 1px solid hsl(var(--hue) 55% 48%); }
@@ -341,6 +367,9 @@ dialog { max-height: 90vh; }
 .tl-aclip canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
 .tl-aclip b { position: absolute; left: 6px; top: 3px; font-size: 11px; font-weight: 600; text-shadow: 0 1px 2px #000; white-space: nowrap; pointer-events: none; }
 .tl-aclip.sel { outline: 2px solid var(--text); outline-offset: -1px; }
+.tl-aclip.primary { outline-color: var(--accent); }
+.tl-aclip.linked b { color: #fff; }
+.tl-vclip { background: repeating-linear-gradient(90deg, rgba(121, 86, 160, .55) 0 22px, rgba(98, 68, 132, .55) 22px 24px); border-color: rgba(178, 140, 222, .8); }
 .tl-aclip.missing { background: rgba(252, 98, 85, .2); border-color: var(--red); }
 .tl-dragging, .tl-dragging * { cursor: ew-resize !important; }
 .tl-empty { position: absolute; left: 84px; right: 10px; top: 4px; bottom: 4px; border: 1px dashed #4a5366; background: transparent; color: var(--muted); font-size: 12.5px; text-align: left; }
@@ -359,8 +388,11 @@ dialog { max-height: 90vh; }
 .tl-i-row input[type=number] { width: 84px; padding: 4px 8px; }
 .tl-i-row small { color: var(--muted); font-size: 12px; }
 
-.tl-play { width: 34px; height: 30px; padding: 0; border-radius: 50%; font-size: 12px; background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
-.tl-play.on { background: var(--yellow); border-color: var(--yellow); }
+/* play / pause: a round accent button with a drawn triangle or two bars */
+.tl-play { position: relative; width: 36px; height: 36px; flex: none; padding: 0; border-radius: 50%; background: var(--accent); border-color: var(--accent); color: var(--accent-ink); display: grid; place-items: center; }
+.tl-play:hover { filter: brightness(1.08); }
+.tl-play i { display: block; width: 0; height: 0; margin-left: 3px; border-style: solid; border-width: 7px 0 7px 12px; border-color: transparent transparent transparent currentColor; }
+.tl-play.on i { width: 11px; height: 13px; margin-left: 0; border: 0; border-left: 4px solid currentColor; border-right: 4px solid currentColor; }
 .tl-clock { font-variant-numeric: tabular-nums; color: var(--muted); font-size: 13px; min-width: 52px; }
 .tl-aclip .tl-crop { z-index: 1; width: 7px; background: rgba(255, 255, 255, .18); }
 .tl-aclip .tl-crop.l { left: 0; right: auto; }

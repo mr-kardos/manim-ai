@@ -17,7 +17,7 @@ from . import audio
 from . import config as cfg
 from . import tweaks
 from .project import Project, strip_images
-from .renderer import render, sample_frames
+from .renderer import render, review_times, sample_frames
 from .sandbox import check_code
 
 Emit = Callable[[dict[str, Any]], None]
@@ -227,14 +227,20 @@ class Agent:
                 "clips": self.clip_info(), **data}
 
     def clip_info(self) -> dict:
-        """Waveform and length of every narration clip, by clip id (for the timeline)."""
+        """Waveform and length of every audio clip and size/length of every overlay video, by id."""
         out = {}
         for c in self.project.plan["clips"]:
+            path = self.project.clip_path(c)
             try:
-                out[c["id"]] = {**audio.probe(self.project.audio_dir / c["file"]),
-                                "url": str(self.project.audio_dir / c["file"])}
+                out[c["id"]] = {**audio.probe(path), "url": str(path)}
             except (audio.AudioError, OSError):
                 out[c["id"]] = {"missing": True}
+        for o in self.project.plan["overlays"]:
+            path = self.project.overlay_dir / o["file"]
+            try:
+                out[o["id"]] = {**audio.probe_video(path), "url": str(path)}
+            except (audio.AudioError, OSError):
+                out[o["id"]] = {"missing": True}
         return out
 
     def add_audio(self, path: str, scene: int = 0, offset: float = 0.0) -> dict:
@@ -247,21 +253,51 @@ class Agent:
         self.project.plan = plan
         return clip
 
-    def set_clips(self, clips: list[dict]) -> None:
-        """Moves, crops, changes or removes narration clips. No re-render: the preview plays them live.
-        A removed clip's file stays in the audio folder, so undo can bring the clip back."""
+    def add_overlay(self, path: str, scene: int = 0, offset: float = 0.0) -> dict:
+        """Copies a video onto the overlay track; its sound goes onto the audio track, linked to it."""
+        info = audio.import_video(self.project.overlay_dir, path)
+        ov = {"id": "v-" + info["file"], "file": info["file"], "name": info["name"], "scene": scene,
+              "offset": offset, "duration": info["duration"]}
         plan = self.project.plan
-        known = {c["id"]: c for c in plan["clips"]}
-        out = []
-        for c in clips:
-            if not isinstance(c, dict):
-                continue
-            base = known.get(c.get("id"))
-            if base is None and isinstance(c.get("file"), str) and                     (self.project.audio_dir / Path(c["file"]).name).is_file():
-                base = c   # a clip removed earlier, restored by undo
-            if base is not None:
-                out.append({**base, **{k: c[k] for k in ("scene", "offset", "gain", "trim_start", "length") if k in c}})
-        plan["clips"] = out
+        if info.get("has_audio"):
+            try:
+                audio.probe(self.project.overlay_dir / info["file"])   # waveform cache, fails if unreadable
+                clip = {"id": "a-" + info["file"], "file": info["file"], "src": "overlay", "name": info["name"],
+                        "scene": scene, "offset": offset, "duration": info["duration"], "gain": 1, "link": ov["id"]}
+                ov["link"] = clip["id"]
+                plan["clips"].append(clip)
+            except audio.AudioError:
+                pass
+        plan["overlays"].append(ov)
+        self.project.plan = plan
+        return ov
+
+    def set_clips(self, clips: list[dict], overlays: list[dict] | None = None) -> None:
+        """Moves, cuts, crops, changes or removes audio clips and overlay videos. No re-render: the
+        preview plays them live. A removed item's file stays in the project, so undo can bring it back.
+        A cut piece is a new item with the same file (and a new id), so it is accepted when its file exists."""
+        plan = self.project.plan
+
+        def merge(items, known, keys, folder):
+            out = []
+            for c in items:
+                if not isinstance(c, dict):
+                    continue
+                base = known.get(c.get("id"))
+                if base is None and isinstance(c.get("file"), str) and \
+                        (folder(c) / Path(c["file"]).name).is_file():
+                    base = c   # a cut piece, or an item removed earlier and restored by undo
+                if base is not None:
+                    out.append({**base, **{k: c[k] for k in keys if k in c}})
+            return out
+
+        place = ("id", "scene", "offset", "trim_start", "length", "link")
+        plan["clips"] = merge(clips, {c["id"]: c for c in plan["clips"]}, place + ("gain",),
+                              lambda c: self.project.overlay_dir if c.get("src") == "overlay" else self.project.audio_dir)
+        if overlays is not None:
+            plan["overlays"] = merge(overlays, {o["id"]: o for o in plan["overlays"]},
+                                     place + ("x", "y", "w", "key", "key_color", "key_tol"),
+                                     lambda o: self.project.overlay_dir)
         self.project.plan = plan
 
     def _remap_colors(self, code: str, old: dict, new: dict, changes: list[dict]) -> list[dict]:
@@ -434,18 +470,25 @@ class Agent:
             return
         if res.ok and res.video:
             dest = self.project.root / "exports" / res.video.name
-            clips = [c for c in self.project.plan["clips"] if (self.project.audio_dir / c["file"]).exists()]
-            if clips:
-                self.emit({"type": "render_progress", "phase": "audio", "anim": 0})
+            plan = self.project.plan
+            clips = [c for c in plan["clips"] if self.project.clip_path(c).exists()]
+            overlays = [o for o in plan["overlays"] if (self.project.overlay_dir / o["file"]).exists()]
+            if clips or overlays:
+                self.emit({"type": "render_progress", "phase": "audio" if not overlays else "overlay", "anim": 0})
                 starts = audio.clip_starts(clips, res.sections)
+                ov_starts = audio.clip_starts(overlays, res.sections)
                 try:
-                    audio.mux(res.video, [(self.project.audio_dir / c["file"], t, c.get("gain", 1),
-                                           c.get("trim_start", 0), c.get("length", 0))
-                                          for c, t in zip(clips, starts)], dest)
-                except Exception as e:  # noqa: BLE001 - still give the user the silent video
+                    audio.compose(res.video, [(self.project.clip_path(c), t, c.get("gain", 1),
+                                               c.get("trim_start", 0), c.get("length", 0))
+                                              for c, t in zip(clips, starts)],
+                                  [{**o, "path": self.project.overlay_dir / o["file"], "start": t}
+                                   for o, t in zip(overlays, ov_starts)], dest,
+                                  on_progress=lambda pct: self.emit({"type": "render_progress", "phase": "overlay",
+                                                                     "pct": pct, "anim": 0}))
+                except Exception as e:  # noqa: BLE001 - still give the user the plain video
                     shutil.copy2(res.video, dest)
-                    self.emit({"type": "error", "message": f"A hangsávot nem sikerült a videóhoz keverni ({e}). "
-                                                           "A videó hang nélkül készült el."})
+                    self.emit({"type": "error", "message": f"A hangsávot / fedővideót nem sikerült a videóhoz adni ({e}). "
+                                                           "A videó nélkülük készült el."})
             else:
                 shutil.copy2(res.video, dest)
             self.emit({"type": "export_done", "video": str(dest), "seconds": round(res.seconds, 1),
@@ -463,6 +506,8 @@ class Agent:
             tools=TOOLS,
             messages=self._prepared_messages(),
         )
+        if cfg.EFFORT:
+            kwargs["output_config"] = {"effort": cfg.EFFORT}
         if force_text:
             kwargs["tool_choice"] = {"type": "none"}
         chars, last = 0, 0.0
@@ -526,16 +571,31 @@ class Agent:
                                         "edit_scene.\n\n" + res.error_report() + self._budget_note(failures + 1))
 
         version = self.project.save_version(res.video, res.timeline, res.sections)
-        frames, duration = sample_frames(res.video)
+        # frames at the end of every scene (the most is on screen there), else spread over the video
+        frames, duration = sample_frames(res.video, times=review_times(res.sections))
         lane_warning = self._check_safe_lanes(frames)
         self.emit({"type": "render_done", "version": version, "seconds": round(res.seconds, 1),
                    "duration": round(duration, 1), "video": str(self.project.version_video(version))})
 
-        blocks: list[dict] = [{"type": "text", "text":
-            f"Render OK (version {version}, video length {duration:.1f} s). The user can see this preview now. "
-            f"Below are frames at {', '.join(f'{f.time_s:.1f}s' for f in frames)}. Inspect them for layout or "
-            "math problems; fix anything wrong before replying, otherwise give the user a short summary."
-            + (("\n\nSAFE LANE VIOLATION, must be fixed now with edit_scene: " + lane_warning) if lane_warning else "")}]
+        def scene_at(t):
+            return next((s.get("name") for s in res.sections if abs(s["start"] + s["duration"] - t) < 0.2), None)
+        moments = ", ".join(f"{f.time_s:.1f}s" + (f" (end of „{scene_at(f.time_s)}”)" if scene_at(f.time_s) else "")
+                            for f in frames)
+        problems = list(res.layout)
+        if lane_warning:
+            problems.append("SAFE LANE VIOLATION: " + lane_warning)
+        text = (f"Render OK (version {version}, video length {duration:.1f} s). The user can see this preview now. "
+                f"Frames below: {moments}.")
+        if problems:
+            text += ("\n\nThe app's automatic layout check found these problems:\n- " + "\n- ".join(problems) +
+                     "\n\nFix ALL of them, plus anything else wrong you see in the frames, in ONE edit_scene call. "
+                     "(Overlaps of a label with its own formula or intentional stacking can be ignored.)")
+        else:
+            text += ("\n\nThe automatic layout check found no overlapping text and nothing outside the frame. "
+                     "Look at the frames once for wrong math, unreadable or misplaced items. If nothing is clearly "
+                     "wrong, reply to the user now: every extra render is another paid round for them. Matters of "
+                     "taste are better offered as a suggestion in your reply than fixed unasked.")
+        blocks: list[dict] = [{"type": "text", "text": text}]
         for f in frames:
             blocks.append({"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": f.png_b64}})
         return True, {"type": "tool_result", "tool_use_id": tu["id"], "content": blocks}

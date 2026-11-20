@@ -276,6 +276,10 @@ function onEvent(ev) {
       activity(ev.audio ? 'A végső videó elkészült, a hangsávval együtt.' : 'A végső videó elkészült.', 'ok');
       break;
     case 'audio_added': toast('Hang hozzáadva: ' + ev.clip.name); timeline.select({ type: 'clip', id: ev.clip.id }); break;
+    case 'overlay_added':
+      toast('Videó hozzáadva a fedősávra: ' + ev.overlay.name + (ev.overlay.link ? ' (a hangja a hangsávra került)' : ''));
+      timeline.select({ type: 'overlay', id: ev.overlay.id });
+      break;
     case 'audio_failed': toast('A hangfájlt nem tudtam betölteni: ' + ev.error, 7000); break;
     case 'reverted':
       activity(`Visszatértünk a v${ev.version} változathoz. A következő kérésed ebből indul.`, 'ok');
@@ -357,7 +361,8 @@ function paintLive() {
 }
 /** Overall render progress in percent, or null when the total number of animations is unknown. */
 function renderPct(p) {
-  if (p.phase === 'combine' || p.phase === 'audio') return 99;
+  if (p.phase === 'overlay' && p.pct != null) return Math.min(99, p.pct);
+  if (p.phase === 'combine' || p.phase === 'audio' || p.phase === 'overlay') return 99;
   if (!p.anims) return null;
   const done = (p.phase === 'animate' || p.phase === 'wait') ? (p.anim - 1) + (p.pct ?? 0) / 100 : p.anim;
   return Math.max(0, Math.min(99, Math.floor(100 * done / p.anims)));
@@ -383,6 +388,7 @@ function progressText(p) {
     case 'wait': t = `${n} animáció (várakozás, ${p.detail}), ${p.pct ?? 0}%`; break;
     case 'combine': t = 'videó összefűzése'; break;
     case 'audio': t = 'hangsáv keverése a videóhoz'; break;
+    case 'overlay': t = `fedővideó és hang ráillesztése${p.pct != null ? ', ' + p.pct + '%' : ''}`; break;
     default: t = p.phase || 'renderelés';
   }
   if (p.anims && (p.phase === 'animate' || p.phase === 'wait')) {
@@ -1162,13 +1168,14 @@ $('#edDiscard').onclick = () => { edRecord(); edReset(true); renderEditor(); };
 
 /* ------------------------------------------------------------------ undo / redo
    Snapshots of everything the manual editor, palette and timeline hold before it is applied, plus
-   the narration clips (which are saved right away). Ctrl+Z / Ctrl+Y / Ctrl+Shift+Z and the ↶ ↷
-   buttons. Typing in one field counts as one step. Cleared when the changes are rendered. */
+   the timeline's audio clips and overlay videos (which are saved right away). Ctrl+Z / Ctrl+Y /
+   Ctrl+Shift+Z and the ↶ ↷ buttons (editor and timeline). Typing in one field counts as one step.
+   Cleared when the changes are rendered. */
 const hist = { past: [], future: [], key: null, t: 0 };
-const edClips = () => state.ed.data?.plan?.clips || [];
+const edMedia = () => ({ clips: state.ed.data?.plan?.clips || [], overlays: state.ed.data?.plan?.overlays || [] });
 function edSnap() {
   const ed = state.ed;
-  return JSON.stringify({ changes: [...ed.changes], theme: ed.theme, speed: ed.speed, colors: ed.colors, plan: ed.plan, clips: edClips() });
+  return JSON.stringify({ changes: [...ed.changes], theme: ed.theme, speed: ed.speed, colors: ed.colors, plan: ed.plan, ...edMedia() });
 }
 function edRecord(key) {
   const now = Date.now();
@@ -1181,32 +1188,43 @@ function edRecord(key) {
   edHistButtons();
 }
 function edHistClear() { hist.past = []; hist.future = []; hist.key = null; edHistButtons(); }
+/** Saves the timeline's clips and overlays. Shown at once (the engine confirms with a tweaks event),
+    so quick edits and undo steps in a row always start from what is on screen. */
+function sendMedia(clips, overlays) {
+  const d = state.ed.data;
+  if (d?.plan) d.plan = { ...d.plan, clips, overlays };
+  send({ cmd: 'set_clips', clips, overlays });
+  timeline.render();
+}
 function edRestore(snap) {
   const s = JSON.parse(snap);
   state.ed.changes = new Map(s.changes);
   state.ed.theme = s.theme; state.ed.speed = s.speed; state.ed.colors = s.colors; state.ed.plan = s.plan;
-  if (JSON.stringify(s.clips) !== JSON.stringify(edClips())) send({ cmd: 'set_clips', clips: s.clips });
+  const media = { clips: s.clips || [], overlays: s.overlays || [] };
+  if (JSON.stringify(media) !== JSON.stringify(edMedia())) sendMedia(media.clips, media.overlays);
   hist.key = null;
   edHistButtons();
   renderEditor();
 }
-function edUndo() {
-  if (!hist.past.length || !edEditable()) return;
-  hist.future.push(edSnap());
-  edRestore(hist.past.pop());
+/** Steps through the history, skipping entries that look like the current state (a click that
+    recorded but changed nothing), so every press visibly undoes something. */
+function edStep(from, to) {
+  if (!edEditable()) return;
+  const now = edSnap();
+  while (from.length && from.at(-1) === now) from.pop();
+  if (!from.length) { edHistButtons(); return; }
+  to.push(now);
+  edRestore(from.pop());
 }
-function edRedo() {
-  if (!hist.future.length || !edEditable()) return;
-  hist.past.push(edSnap());
-  edRestore(hist.future.pop());
-}
+function edUndo() { edStep(hist.past, hist.future); }
+function edRedo() { edStep(hist.future, hist.past); }
 function edHistButtons() {
   $('#edUndo').disabled = !hist.past.length;
   $('#edRedo').disabled = !hist.future.length;
+  timeline.setHistory(hist.past.length > 0, hist.future.length > 0);
 }
 $('#edUndo').onclick = edUndo;
 $('#edRedo').onclick = edRedo;
-edHistButtons();
 
 /* ------------------------------------------------------------------ keyboard
    Space: play / pause the preview (except while typing). Ctrl+Z / Ctrl+Y: editor undo / redo,
@@ -1223,6 +1241,8 @@ document.addEventListener('keydown', e => {
     return;
   }
   const mod = e.ctrlKey || e.metaKey;
+  // timeline tools: S cut at the playhead, C blade, V/Esc select, Delete removes the selected clips
+  if (!mod && !e.altKey && !typing(t) && !t.closest('.chat, dialog') && timeline.handleKey(e)) { e.preventDefault(); return; }
   if (!mod || $('#editor').hidden) return;
   const k = e.key.toLowerCase();
   if (k !== 'z' && k !== 'y') return;
@@ -1244,23 +1264,32 @@ $('#edApply').onclick = () => {
 };
 
 const timeline = createTimeline($('#timeline'), {
-  video: $('#video'), esc, toast,
+  video: $('#video'), screen: $('#screen'), esc, toast,
   getData: () => (state.project && state.versions.length && !$('#video').hidden && state.ed.data && !state.ed.data.error) ? state.ed.data : null,
   getPlan: () => state.ed.plan,
   setPlan: plan => { state.ed.plan = plan; edTouched(); },
   getChanges: () => state.ed.changes,
   getSpeed: () => state.ed.speed,
   record: () => edRecord(),
+  undo: () => edUndo(),
+  redo: () => edRedo(),
   editable: edEditable,
-  sendClips: clips => send({ cmd: 'set_clips', clips }),
+  sendMedia: (clips, overlays) => sendMedia(clips, overlays),
   addAudio: async (scene, offset) => {
     const { open } = await import('@tauri-apps/plugin-dialog');
     const file = await open({ multiple: false, title: 'Hangalámondás kiválasztása',
       filters: [{ name: 'Hangfájl', extensions: ['mp3', 'wav', 'm4a', 'aac', 'ogg', 'opus', 'flac', 'webm'] }] });
     if (file) { edRecord(); toast('Hangfájl betöltése…', 2000); send({ cmd: 'add_audio', path: String(file), scene, offset }); }
   },
+  addOverlay: async (scene, offset) => {
+    const { open } = await import('@tauri-apps/plugin-dialog');
+    const file = await open({ multiple: false, title: 'Fedővideó kiválasztása (pl. zöld hátteres előadó)',
+      filters: [{ name: 'Videó', extensions: ['mp4', 'mov', 'webm', 'mkv', 'm4v', 'avi'] }] });
+    if (file) { edRecord(); toast('Videó betöltése…', 2500); send({ cmd: 'add_overlay', path: String(file), scene, offset }); }
+  },
   seek: t => seek(t),
 });
+edHistButtons();
 
 /* ------------------------------------------------------------------ side panel widths
    Drag the edge between a side panel and the middle; double-click to go back to the default. */
@@ -1294,5 +1323,20 @@ for (const [id, side] of [['#splitLeft', 'rail'], ['#splitRight', 'chat']]) {
 }
 window.addEventListener('resize', () => applyPanels());
 applyPanels();
+
+/* Range sliders show their filled part in the accent colour (style.css reads --pct). */
+function paintRange(r) {
+  const lo = Number(r.min || 0), hi = Number(r.max || 100), v = Number(r.value);
+  r.style.setProperty('--pct', (hi > lo ? (100 * (v - lo) / (hi - lo)) : 0) + '%');
+}
+document.addEventListener('input', e => { if (e.target.matches?.('input[type=range]')) paintRange(e.target); }, true);
+new MutationObserver(muts => {
+  for (const m of muts) for (const n of m.addedNodes) {
+    if (n.nodeType !== 1) continue;
+    if (n.matches('input[type=range]')) paintRange(n);
+    n.querySelectorAll?.('input[type=range]').forEach(paintRange);
+  }
+}).observe(document.body, { childList: true, subtree: true });
+document.querySelectorAll('input[type=range]').forEach(paintRange);
 
 boot();

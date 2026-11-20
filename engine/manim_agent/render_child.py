@@ -129,6 +129,112 @@ class Progress:
 TEX_WRAPPER = __import__("re").compile(r"\\special\{dvisvgm:raw[^}]*\}")   # Manim's internal markers
 
 
+class LayoutCheck:
+    """Geometric check of what is on screen after every animation: text or formulas that overlap
+    each other, and objects that stick out of the frame. Reported to the model with the time and the
+    line of the play() call, so it can fix every problem in one edit instead of finding them one by
+    one in the preview frames (each extra round is another paid API call)."""
+    MAX = 12
+
+    def __init__(self):
+        self.issues, self.seen = [], set()
+
+    @staticmethod
+    def _visible(m):
+        try:
+            return any((x.get_fill_opacity() or 0) > 0.05 or (x.get_stroke_opacity() or 0) > 0.05
+                       for x in m.get_family() if len(getattr(x, "points", ())))
+        except Exception:  # noqa: BLE001
+            return True
+
+    @staticmethod
+    def _box(m):
+        import numpy as np
+        pts = [x.points for x in m.get_family() if len(getattr(x, "points", ()))]
+        if not pts:
+            return None
+        allp = np.concatenate(pts)
+        lo, hi = allp.min(axis=0), allp.max(axis=0)
+        return float(lo[0]), float(lo[1]), float(hi[0]), float(hi[1])
+
+    @staticmethod
+    def _label(m):
+        name = type(m).__name__
+        text = getattr(m, "tex_string", None) or getattr(m, "original_text", None) or getattr(m, "text", None)
+        if text is None and name in ("DecimalNumber", "Integer"):
+            try:
+                text = str(m.get_value())
+            except Exception:  # noqa: BLE001
+                text = None
+        text = TEX_WRAPPER.sub("", str(text or "")).strip()
+        return f'{name}("{short(text, 30)}")' if text else name
+
+    @staticmethod
+    def _texts(mobs):
+        from manim import DecimalNumber, MarkupText, MathTex, Paragraph, SingleStringMathTex, Tex, Text
+        kinds = (Text, MarkupText, Paragraph, MathTex, SingleStringMathTex, Tex, DecimalNumber)
+        out = []
+        def walk(m, depth=0):
+            if isinstance(m, kinds):
+                out.append(m)
+            elif depth < 6:
+                for c in m.submobjects:
+                    walk(c, depth + 1)
+        for m in mobs:
+            walk(m)
+        return out
+
+    def check(self, scene, t, line):
+        if len(self.issues) >= self.MAX:
+            return
+        try:
+            from manim import ThreeDScene, config
+            if isinstance(scene, ThreeDScene):
+                return
+            frame = getattr(scene.camera, "frame", None)
+            if frame is not None and hasattr(frame, "width"):
+                c = frame.get_center()
+                cx, cy, fw, fh = float(c[0]), float(c[1]), float(frame.width), float(frame.height)
+            else:
+                cx, cy, fw, fh = 0.0, 0.0, float(config.frame_width), float(config.frame_height)
+            x0, y0, x1, y1 = cx - fw / 2, cy - fh / 2, cx + fw / 2, cy + fh / 2
+            mobs = [m for m in scene.mobjects if self._visible(m)]
+            where = f"at {t:.1f} s" + (f" (after the play() on line {line})" if line else "")
+            for m in mobs:
+                b = self._box(m)
+                if not b:
+                    continue
+                out = max(x0 - b[0], b[2] - x1, y0 - b[1], b[3] - y1)
+                if out > 0.05:
+                    lab = self._label(m)
+                    self._add(("out", lab), f"{where}: {lab} sticks out of the frame by {out:.2f} units")
+            texts = [(m, self._box(m)) for m in self._texts(mobs) if self._visible(m)]
+            texts = [(m, b) for m, b in texts if b and b[2] - b[0] > 0.01 and b[3] - b[1] > 0.01]
+            for i in range(len(texts)):
+                for j in range(i + 1, len(texts)):
+                    (a, ba), (c2, bc) = texts[i], texts[j]
+                    w = min(ba[2], bc[2]) - max(ba[0], bc[0])
+                    h = min(ba[3], bc[3]) - max(ba[1], bc[1])
+                    if w <= 0 or h <= 0:
+                        continue
+                    small = min((ba[2] - ba[0]) * (ba[3] - ba[1]), (bc[2] - bc[0]) * (bc[3] - bc[1])) or 1e-6
+                    if w * h / small > 0.15:
+                        la, lc = self._label(a), self._label(c2)
+                        self._add(("overlap", la, lc),
+                                  f"{where}: {la} and {lc} overlap ({min(100, round(100 * w * h / small))}% of the smaller one)")
+        except Exception:  # noqa: BLE001 - a check must never break a render
+            pass
+
+    def _add(self, key, text):
+        if key in self.seen or len(self.issues) >= self.MAX:
+            return
+        self.seen.add(key)
+        self.issues.append(text)
+
+
+LAYOUT = LayoutCheck()
+
+
 def short(text, n=40):
     text = " ".join(str(text).split())
     return text if len(text) <= n else text[: n - 1] + "…"
@@ -225,10 +331,12 @@ def install_hooks(p: Progress, config) -> None:
                 p.anim += 1
                 p.anim_frames, p.anim_total = 0, max(1, round(float(run_time) * p.fps))
             p.set("animate", animation_names(args))
+            line = p.timeline[-1]["line"] if p.timeline else None
             try:
                 return orig_play(self, *args, **kwargs)
             finally:
                 p.set("build")
+                LAYOUT.check(self, p.t, line)
         Scene.play = play
 
         orig_wait = Scene.wait
@@ -372,10 +480,24 @@ def bonum_template():
 
 def use_dotted_right_angles() -> None:
     """Hungarian convention: a right angle is marked with an arc and a dot, never a square.
-    Applies to RightAngle and to Angle(..., elbow=True) alike."""
+    Applies to RightAngle and to Angle(..., elbow=True) alike. The dot always has the arc's colour,
+    also after set_color / set_stroke / .animate.set_color later in the scene."""
     try:
-        from manim import PI, Angle
+        from manim import PI, Angle, Dot
         orig = Angle.__init__
+
+        def sync_dot(self):
+            dots = [m for m in self.submobjects if isinstance(m, Dot)]
+            if not dots:
+                return
+            try:
+                color = self.get_stroke_color()
+            except Exception:  # noqa: BLE001
+                return
+            for d in dots:
+                d.set_fill(color=color)
+                d.set_stroke(color=color, width=0)
+
         def init(self, line1, line2, *args, elbow=False, **kwargs):
             if elbow:
                 # without the square, Angle measures counter-clockwise, which can be the 270° side:
@@ -385,11 +507,20 @@ def use_dotted_right_angles() -> None:
                 if probe.get_value() > PI:
                     kwargs["other_angle"] = not kwargs.get("other_angle", False)
                 kwargs["dot"] = True
-                kwargs.setdefault("dot_color", kwargs.get("color") or kwargs.get("stroke_color") or "#FFFFFF")
                 if kwargs.get("radius") is None:
                     kwargs["radius"] = 0.4
-            return orig(self, line1, line2, *args, elbow=False, **kwargs)
+            orig(self, line1, line2, *args, elbow=False, **kwargs)
+            sync_dot(self)
         Angle.__init__ = init
+
+        for name in ("set_color", "set_stroke"):
+            base = getattr(Angle, name)
+            def method(self, *args, _base=base, **kwargs):
+                out = _base(self, *args, **kwargs)
+                if len(getattr(self, "points", ())):
+                    sync_dot(self)
+                return out
+            setattr(Angle, name, method)
     except Exception:  # noqa: BLE001
         pass
 
@@ -423,7 +554,7 @@ def main() -> None:
     progress.emit(force=True)
     threading.Thread(target=progress.heartbeat, daemon=True).start()
 
-    result = {"ok": False, "video": None, "error": None, "timeline": [], "sections": []}
+    result = {"ok": False, "video": None, "error": None, "timeline": [], "sections": [], "layout": []}
     progress.plan_speeds, progress.plan_pauses = read_plan()
     try:
         from manim import config  # the first import can take a while (antivirus scans, caches)
@@ -462,6 +593,7 @@ def main() -> None:
         result["video"] = str(scene.renderer.file_writer.movie_file_path)
         result["timeline"] = progress.timeline
         result["sections"] = [sec for sec in progress.sections if sec["duration"] > 0 or sec["pause"] > 0]
+        result["layout"] = LAYOUT.issues
     except BaseException:  # noqa: BLE001 - report everything back to the agent
         tb = traceback.format_exc()
         result["error"] = tb

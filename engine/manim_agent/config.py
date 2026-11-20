@@ -3,7 +3,8 @@ import os
 from pathlib import Path
 
 MODEL = os.environ.get("MANIM_AGENT_MODEL", "claude-sonnet-5-5")
-MAX_TOKENS = int(os.environ.get("MANIM_AGENT_MAX_TOKENS", "16000"))
+# room for thinking plus a whole scene: a reply cut off by the limit wastes a paid round
+MAX_TOKENS = int(os.environ.get("MANIM_AGENT_MAX_TOKENS", "32000"))
 
 # Agent loop limits
 MAX_STEPS_PER_TURN = 12          # model calls per user message
@@ -17,6 +18,9 @@ PREVIEW_TIMEOUT_S = float(os.environ["MANIM_AGENT_PREVIEW_TIMEOUT"]) if os.envir
 FINAL_TIMEOUT_S = None
 FRAME_SAMPLES = (0.25, 0.5, 0.75, 1.0)  # fractions of the video sent back for visual self-check
 FRAME_MAX_WIDTH = 960
+# Thinking effort for every model call. Higher effort plans layout and timing before writing code,
+# which saves whole render rounds (each one re-reads the conversation and preview frames).
+EFFORT = os.environ.get("MANIM_AGENT_EFFORT", "high")
 
 PROJECTS_DIR = Path(os.environ.get("MANIM_AGENT_HOME", Path.home() / "ManimAgent")) / "projects"
 

@@ -27,6 +27,7 @@ class RenderResult:
     seconds: float = 0.0
     timeline: list[dict] = field(default_factory=list)
     sections: list[dict] = field(default_factory=list)
+    layout: list[str] = field(default_factory=list)   # render_child.LayoutCheck findings
 
     def error_report(self, max_lines: int = 60) -> str:
         """Compact error text for the model: the traceback plus relevant log lines."""
@@ -129,7 +130,8 @@ def render(scene_file: Path, media_dir: Path, quality: str = cfg.PREVIEW_QUALITY
         return RenderResult(False, error="Render stopped.", log_tail=log[-80:], seconds=elapsed)
     if payload and payload.get("ok") and payload.get("video") and Path(payload["video"]).exists():
         return RenderResult(True, video=Path(payload["video"]), log_tail=log[-80:], seconds=elapsed,
-                            timeline=payload.get("timeline") or [], sections=payload.get("sections") or [])
+                            timeline=payload.get("timeline") or [], sections=payload.get("sections") or [],
+                            layout=payload.get("layout") or [])
     err = (payload or {}).get("error") or f"Render process exited with code {proc.returncode}."
     return RenderResult(False, error=err, log_tail=log[-80:], seconds=elapsed)
 
@@ -140,8 +142,11 @@ class Frame:
     png_b64: str
 
 
-def sample_frames(video: Path, fractions=cfg.FRAME_SAMPLES, max_width: int = cfg.FRAME_MAX_WIDTH) -> tuple[list[Frame], float]:
-    """Decode the video and return PNG frames at the given fractions of its length, plus duration."""
+def sample_frames(video: Path, fractions=cfg.FRAME_SAMPLES, max_width: int = cfg.FRAME_MAX_WIDTH,
+                  times: list[float] | None = None) -> tuple[list[Frame], float]:
+    """Decode the video and return PNG frames plus its duration. With `times` (seconds, e.g. the
+    end of every scene, when the most is on screen) those moments are picked, otherwise the given
+    fractions of the length."""
     import av  # bundled with manim
 
     with av.open(str(video)) as container:
@@ -152,9 +157,15 @@ def sample_frames(video: Path, fractions=cfg.FRAME_SAMPLES, max_width: int = cfg
     if not frames:
         return [], 0.0
     duration = frames[-1][0]
+    if times:
+        wanted = [min(len(frames) - 1, max(0, next((i for i, (t, _) in enumerate(frames) if t >= x), len(frames) - 1)))
+                  for x in times]
+    else:
+        wanted = [min(len(frames) - 1, max(0, round(frac * (len(frames) - 1)))) for frac in fractions]
+    if len(wanted) > 4:
+        max_width = min(max_width, 800)   # more frames, a bit smaller each (image tokens)
     picked, seen = [], set()
-    for frac in fractions:
-        idx = min(len(frames) - 1, max(0, round(frac * (len(frames) - 1))))
+    for idx in wanted:
         if idx in seen:
             continue
         seen.add(idx)
@@ -165,3 +176,15 @@ def sample_frames(video: Path, fractions=cfg.FRAME_SAMPLES, max_width: int = cfg
         img.save(buf, format="PNG", optimize=True)
         picked.append(Frame(t, base64.b64encode(buf.getvalue()).decode()))
     return picked, duration
+
+
+def review_times(sections: list[dict], duration_hint: float | None = None, limit: int = 8) -> list[float]:
+    """Moments worth reviewing: the end of every scene (before its pause), where the most is on
+    screen, plus the very end. At most `limit`, spread evenly when there are more scenes."""
+    ends = [s["start"] + s["duration"] - 0.05 for s in sections if s.get("duration", 0) > 0.1]
+    if not ends:
+        return []
+    if len(ends) > limit:
+        step = len(ends) / limit
+        ends = [ends[min(len(ends) - 1, round(i * step + step - 1))] for i in range(limit)]
+    return ends
