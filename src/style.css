@@ -142,6 +142,8 @@ input[type=range]::-moz-range-thumb { width: 11px; height: 11px; border-radius: 
 .logo { width: 26px; height: 26px; border-radius: 6px; }
 .brand { font-size: 19px; letter-spacing: .01em; }
 .rail-actions { padding: 0 10px 10px; display: grid; gap: 8px; }
+.rail-new { display: flex; gap: 6px; }
+.rail-new .new { flex: 1; width: auto; }
 .new { width: 100%; justify-content: flex-start; padding: 8px 11px; background: var(--accent-soft); border-color: rgba(255, 122, 110, .35); color: var(--text); font-weight: 500; }
 .new .ico { color: var(--accent); }
 .new:hover:not(:disabled) { background: rgba(255, 122, 110, .22); border-color: var(--accent); }
@@ -312,7 +314,15 @@ input[type=range]::-moz-range-thumb { width: 11px; height: 11px; border-radius: 
   display: flex; flex-direction: column; align-items: center; padding: 10px 18px 8px; gap: 8px;
   background: #0d1015; overflow: hidden;
 }
-.workspace.theater .preview-area { flex-basis: 72% !important; height: 72% !important; }
+/* Fullscreen preview: the preview area covers the window, the screen scales to fit */
+body.preview-fs .preview-area {
+  position: fixed; inset: 0; z-index: 1000; height: auto !important; max-height: none; min-height: 0;
+  padding: 0 0 10px; gap: 8px; background: #000;
+}
+body.preview-fs .screen { border: none; border-radius: 0; box-shadow: none; }
+body.preview-fs .versions { display: none; }
+body.preview-fs .transport { max-width: min(960px, calc(100% - 24px)); opacity: .25; transition: opacity .2s; }
+body.preview-fs .transport:hover, body.preview-fs .transport:focus-within { opacity: 1; }
 .screen-wrap {
   flex: 1 1 0; min-height: 0; width: 100%;
   container-type: size; display: grid; place-items: center; overflow: hidden;
@@ -741,7 +751,7 @@ kbd {
   position: fixed; left: 50%; bottom: 22px; transform: translateX(-50%);
   background: var(--raised); border: 1px solid var(--line-hi); border-radius: 10px;
   padding: 9px 15px; max-width: 70ch; font-size: 13px;
-  box-shadow: 0 10px 32px rgba(0, 0, 0, .45); z-index: 50;
+  box-shadow: 0 10px 32px rgba(0, 0, 0, .45); z-index: 1100;
 }
 
 /* ---------- Resizable Side Splitters ---------- */

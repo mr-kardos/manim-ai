@@ -57,7 +57,10 @@
         <span class="serif brand">Manim AI</span>
       </div>
       <div class="rail-actions">
-        <button class="new" id="btnNew"><i data-ico="plus"></i><span>Új animáció</span></button>
+        <div class="rail-new">
+          <button class="new" id="btnNew"><i data-ico="plus"></i><span>Új animáció</span></button>
+          <button type="button" class="ghost icon-btn" id="btnImportProject" title="Projekt megnyitása fájlból (.manimai)" aria-label="Projekt megnyitása fájlból"><i data-ico="upload"></i></button>
+        </div>
         <div class="rail-search">
           <i data-ico="search" class="ico-sm"></i>
           <input type="search" id="projSearch" placeholder="Projektek keresése…" spellcheck="false" aria-label="Projektek keresése" />
@@ -92,7 +95,7 @@
         </nav>
         <div class="stage-head-tools" id="stageTools" hidden>
           <button type="button" class="ghost icon-btn" id="btnProjFolder" title="Projekt mappájának megnyitása" aria-label="Projekt mappa"><i data-ico="folder"></i></button>
-          <button type="button" class="small primary-soft" id="btnQuickExport" title="Ugrás a végső videó exportálására"><i data-ico="download"></i><span>Export</span></button>
+          <button type="button" class="ghost icon-btn" id="btnSaveProject" title="Projekt mentése megosztható fájlba (.manimai) – később megnyitható és tovább szerkeszthető" aria-label="Projekt mentése fájlba"><i data-ico="share"></i></button>
         </div>
       </header>
 
@@ -243,7 +246,7 @@
               <button type="button" class="ghost icon-btn" id="btnLoop" title="Ismétlés ki/be (L)" aria-label="Ismétlés"><i data-ico="loop"></i></button>
               <button type="button" class="ghost icon-btn" id="btnLanesToggle" title="TikTok / Reels biztonsági sávok megjelenítése" aria-label="Biztonsági sávok" hidden><i data-ico="safeArea"></i></button>
               <button type="button" class="ghost icon-btn" id="btnSnapshot" title="Aktuális képkocka mentése PNG képként" aria-label="Képkocka mentése"><i data-ico="camera"></i></button>
-              <button type="button" class="ghost icon-btn" id="btnTheater" title="Nagyobb előnézet váltása" aria-label="Nagyobb előnézet"><i data-ico="maximize"></i></button>
+              <button type="button" class="ghost icon-btn" id="btnTheater" title="Teljes képernyő (F) – kilépés: Esc" aria-label="Teljes képernyő"><i data-ico="maximize"></i></button>
             </div>
           </div>
 
@@ -520,6 +523,7 @@
             <div><dt><kbd>←</kbd> / <kbd>→</kbd></dt><dd>Léptetés ±0,1 mp</dd></div>
             <div><dt><kbd>Shift</kbd>+<kbd>←</kbd>/<kbd>→</kbd></dt><dd>Előző / következő jelenet</dd></div>
             <div><dt><kbd>L</kbd></dt><dd>Ismétlés ki / be</dd></div>
+            <div><dt><kbd>F</kbd></dt><dd>Teljes képernyő (kilépés: <kbd>Esc</kbd>)</dd></div>
             <div><dt><kbd>M</kbd></dt><dd>Hangsáv némítása</dd></div>
           </dl>
         </div>

@@ -11,7 +11,7 @@ Matekos Doksi and Prezi (same Tauri + vanilla JS + Vite stack, same NSIS/univers
 
 This file replaces a long claude.ai planning/building conversation; everything decided there is below.
 
-## Current status (v0.1.11)
+## Current status (v0.2.2)
 
 - **Fixed in `0cbe10f`; the Windows and macOS builds both passed and v0.1.8 is published as a prerelease.** Cause: commit `5fdda46` (v0.1.8) put the v0.1.8
   files flattened into the repo ROOT, while `src-tauri/`, `engine/` and `src/` still held v0.1.7
@@ -120,6 +120,19 @@ Models: `claude-sonnet-5-5` (default), `claude-opus-5-5`. Manim pinned to 0.22.1
   Preview draws overlays on a canvas over the video (timeline.js keyImage); export composites them with
   x264 in audio.compose using the same key formula (audio.key_alpha). Keep the two formulas in sync.
 - Right-angle dot always takes the arc colour, also after set_color/set_stroke (render_child).
+  Right-angle marks (elbow or dot=True) are rebuilt on the inner side when |angle| > 180°; note that
+  `other_angle=True` gives a NEGATIVE value in Manim, so always compare abs().
+- LayoutCheck also reports a line/arc running through a label (Liang–Barsky on the stroke's control
+  polygon vs. the label box shrunk 18 %, axes/grids skipped), angle marks on the reflex side, and runs
+  once more after construct(). If the model replies while the last preview still has problems, the
+  agent sends it back to fix them (config.MAX_LAYOUT_NUDGES = 2 per request).
+- Project files (`.manimai`, engine/package.py): zip with `manimai.json` (format 1) + meta, scene,
+  history, versions/, renders/, audio/, overlay/ (no media/ cache, no exports/). Import unpacks only
+  whitelisted paths into a new project (cost reset, unpinned). Buttons: share icon in the stage head
+  (save), upload icon next to "Új animáció" (open).
+- Fullscreen preview (⛶ button, F, double-click video; Esc exits): body.preview-fs makes the preview
+  area fixed over the window and the Tauri window goes fullscreen (capability
+  core:window:allow-set-fullscreen). The stepper's "4. Export" is the only export entry in the header.
 - Fewer paid render rounds: render_child.LayoutCheck reports overlapping text/formulas and objects
   outside the frame after every play(); the tool result lists them and asks for ONE combined fix, or
   tells the model to reply when nothing is wrong. Review frames are taken at the end of every scene.

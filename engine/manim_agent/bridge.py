@@ -30,6 +30,8 @@ Commands (stdin):
   {"cmd": "set_clips", "clips": [...], "overlays": [...]}   move / cut / crop / remove items (no render)
   {"cmd": "pin", "project": "path", "pinned": true}   keep a project at the top of the list
   {"cmd": "delete_project", "project": "path"}     move it to "Törölt projektek" (recoverable by hand)
+  {"cmd": "export_project", "project": "path", "dest": "x.manimai"}   shareable project file (package.py)
+  {"cmd": "import_project", "path": "x.manimai"}    unpack it as a new project and open it
   {"cmd": "cancel"}
 
 Events (stdout): everything Agent.emit produces (text_delta, tool_start,
@@ -144,7 +146,7 @@ class Bridge:
             emit({"type": "model", "model": self.model})
             return
         if self.busy and cmd in ("send", "export", "revert", "new", "open", "code_changed", "apply_tweaks",
-                                 "save_code", "duplicate_project", "add_audio", "add_audio_data", "add_overlay", "set_clips"):
+                                 "save_code", "duplicate_project", "import_project", "export_project", "add_audio", "add_audio_data", "add_overlay", "set_clips"):
             emit({"type": "error", "message": "Még dolgozom az előző kérésen. Várd meg, vagy nyomd meg a Leállítás gombot."})
             return
         if cmd == "new":
@@ -167,6 +169,22 @@ class Bridge:
             emit({"type": "project_duplicated", "title": dup.title})
         elif cmd == "open":
             self.opened(Project.open(msg["project"]))
+        elif cmd == "export_project":
+            from .package import export_project
+            def job(project=Project.open(msg["project"]), target=msg["dest"]):
+                dest = export_project(project, target)
+                emit({"type": "project_exported", "path": str(dest), "size": dest.stat().st_size})
+            self.run_in_background(job)
+        elif cmd == "import_project":
+            from .package import import_project
+            try:
+                project = import_project(msg["path"])
+            except ValueError as e:
+                emit({"type": "error", "message": str(e)})
+                return
+            self.opened(project)
+            emit({"type": "projects", "items": Project.list_summaries()})
+            emit({"type": "project_imported", "title": project.title})
         elif self.agent is None:
             emit({"type": "error", "message": "Nincs megnyitott projekt."})
         elif cmd == "rename":

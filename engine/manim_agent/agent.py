@@ -97,6 +97,8 @@ class Agent:
         self.messages.append({"role": "user", "content": [{"type": "text", "text": text}]})
 
         failures = 0
+        nudges = 0
+        self._open_problems = []
         self.turn_cost = 0.0
         self._cancel.clear()
         try:
@@ -109,6 +111,21 @@ class Agent:
 
                 tool_uses = [b for b in content if b["type"] == "tool_use"]
                 if not tool_uses:
+                    # the model answered although the latest preview still has layout problems
+                    # (overlapping labels, a line through a label, an angle mark on the outside):
+                    # send it back once or twice to fix and re-render them
+                    if (self._open_problems and nudges < cfg.MAX_LAYOUT_NUDGES and not force_text
+                            and step < cfg.MAX_STEPS_PER_TURN - 2):
+                        nudges += 1
+                        self.emit({"type": "text_delta",
+                                   "text": "\n\n*Automatikus ellenőrzés: elrendezési hibák javítása…*\n\n"})
+                        self.messages.append({"role": "user", "content": [{"type": "text", "text": (
+                            "[App: automatic check] The latest preview still has these layout problems:\n- "
+                            + "\n- ".join(self._open_problems) +
+                            "\n\nFix them now with ONE edit_scene call so the preview is re-rendered. Only if "
+                            "one is clearly intentional (e.g. a label on its own formula), reply in one "
+                            "sentence why it stays.")}]})
+                        continue
                     break
 
                 results = []
@@ -636,6 +653,7 @@ class Agent:
         problems = list(res.layout)
         if lane_warning:
             problems.append("SAFE LANE VIOLATION: " + lane_warning)
+        self._open_problems = problems
         text = (f"Render OK (version {version}, video length {duration:.1f} s). The user can see this preview now. "
                 f"Frames below: {moments}.")
         if problems:

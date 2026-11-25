@@ -329,6 +329,14 @@ function onEvent(ev) {
       if (localStorage.getItem(LS_LAST) === ev.project) localStorage.removeItem(LS_LAST);
       toast('A projekt törölve. A mappája: ' + ev.moved_to, 6000);
       break;
+    case 'project_exported': {
+      const mb = (ev.size / 1048576).toFixed(1).replace('.', ',');
+      toast(`Projekt elmentve (${mb} MB): ${ev.path}`, 6000);
+      break;
+    }
+    case 'project_imported':
+      toast(`Projekt betöltve: ${ev.title}`, 3500);
+      break;
     case 'project_duplicated':
       toast(`Másolat létrehozva: ${ev.title}`, 3500);
       break;
@@ -1032,12 +1040,23 @@ $('#btnLanesToggle').onclick = () => {
   $('#btnLanesToggle').classList.toggle('on', state.lanesOn);
 };
 
-$('#btnTheater').onclick = () => {
-  state.theater = !state.theater;
-  $('#workspace').classList.toggle('theater', state.theater);
-  $('#btnTheater').innerHTML = icon(state.theater ? 'minimize' : 'maximize');
-  $('#btnTheater').classList.toggle('on', state.theater);
-};
+// Fullscreen preview: the preview area covers the whole window (video scaled to fit, transport bar
+// kept at the bottom) and the app window itself goes fullscreen, so the video fills the monitor.
+async function setFullscreen(on) {
+  on = !!on;
+  if (state.theater === on) return;
+  state.theater = on;
+  document.body.classList.toggle('preview-fs', on);
+  $('#btnTheater').innerHTML = icon(on ? 'minimize' : 'maximize');
+  $('#btnTheater').classList.toggle('on', on);
+  $('#btnTheater').title = on ? 'Kilépés a teljes képernyőből (Esc / F)' : 'Teljes képernyő (F) – kilépés: Esc';
+  try {
+    const { getCurrentWindow } = await import('@tauri-apps/api/window');
+    await getCurrentWindow().setFullscreen(on);
+  } catch { /* the preview still fills the window */ }
+}
+$('#btnTheater').onclick = () => setFullscreen(!state.theater);
+$('#video').addEventListener('dblclick', () => setFullscreen(!state.theater));
 
 // Save current video frame (+ overlays) as crisp PNG
 $('#btnSnapshot').onclick = async () => {
@@ -1788,7 +1807,32 @@ $('#btnReveal').onclick = async () => {
   const { revealItemInDir } = await import('@tauri-apps/plugin-opener');
   revealItemInDir(state.exportPath);
 };
-$('#btnQuickExport').onclick = () => setDock('export');
+// Shareable project file (.manimai): everything needed to keep editing it on another machine
+const fileSafe = (t, n = 60) => (t || 'animacio').replace(/[\\/:*?"<>|]+/g, '').trim().slice(0, n) || 'animacio';
+$('#btnSaveProject').onclick = async () => {
+  if (!state.project?.path) return;
+  if (state.busy) return toast('Várd meg, amíg az aktuális folyamat befejeződik.');
+  const { save } = await import('@tauri-apps/plugin-dialog');
+  const dest = await save({
+    title: 'Projekt mentése fájlba',
+    defaultPath: fileSafe(state.project.title) + '.manimai',
+    filters: [{ name: 'Manim AI projekt', extensions: ['manimai'] }],
+  });
+  if (!dest) return;
+  toast('Projekt csomagolása…', 2500);
+  send({ cmd: 'export_project', project: state.project.path, dest: String(dest) });
+};
+$('#btnImportProject').onclick = async () => {
+  if (state.busy) return toast('Várd meg, amíg az aktuális folyamat befejeződik.');
+  const { open } = await import('@tauri-apps/plugin-dialog');
+  const file = await open({
+    multiple: false, title: 'Projekt megnyitása fájlból',
+    filters: [{ name: 'Manim AI projekt', extensions: ['manimai'] }],
+  });
+  if (!file) return;
+  toast('Projekt betöltése…', 2500);
+  send({ cmd: 'import_project', path: String(file) });
+};
 $('#btnProjFolder').onclick = async () => {
   if (!state.project?.path) return;
   const { revealItemInDir } = await import('@tauri-apps/plugin-opener');
@@ -2069,6 +2113,10 @@ document.addEventListener('keydown', e => {
   const t = e.target;
   const mod = e.ctrlKey || e.metaKey;
 
+  if (state.theater && e.key === 'Escape') { e.preventDefault(); setFullscreen(false); return; }
+  if (e.key.toLowerCase() === 'f' && !mod && !e.altKey && !typing(t) && state.project && !$('#video').hidden) {
+    e.preventDefault(); setFullscreen(!state.theater); return;
+  }
   if (e.key === '?' && !mod && !e.altKey && !typing(t)) {
     e.preventDefault(); $('#shortcutsDialog').showModal(); return;
   }
@@ -2141,10 +2189,7 @@ hSplit.onpointerdown = e => {
   e.preventDefault();
   hSplit.setPointerCapture(e.pointerId);
   hSplit.classList.add('drag'); document.body.classList.add('h-resizing');
-  state.theater = false;
-  $('#workspace').classList.remove('theater');
-  $('#btnTheater').innerHTML = icon('maximize');
-  $('#btnTheater').classList.remove('on');
+  setFullscreen(false);
   const move = ev => {
     const r = $('#workspace').getBoundingClientRect();
     if (r.height > 0) {

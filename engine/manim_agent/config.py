@@ -8,6 +8,7 @@ MAX_TOKENS = int(os.environ.get("MANIM_AGENT_MAX_TOKENS", "32000"))
 
 # Agent loop limits
 MAX_STEPS_PER_TURN = 12          # model calls per user message
+MAX_LAYOUT_NUDGES = 2           # times the agent is sent back to fix layout problems it left
 MAX_CONSECUTIVE_FAILURES = 4     # failed renders before the agent must stop and explain
 
 # Rendering

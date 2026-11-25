@@ -222,8 +222,75 @@ class LayoutCheck:
                         la, lc = self._label(a), self._label(c2)
                         self._add(("overlap", la, lc),
                                   f"{where}: {la} and {lc} overlap ({min(100, round(100 * w * h / small))}% of the smaller one)")
+            self._check_strokes(mobs, texts, where)
         except Exception:  # noqa: BLE001 - a check must never break a render
             pass
+
+    @staticmethod
+    def _hits_box(p, q, box):
+        """Liang-Barsky: does the segment p-q pass through the box (x0, y0, x1, y1)?"""
+        t0, t1 = 0.0, 1.0
+        dx, dy = q[0] - p[0], q[1] - p[1]
+        for d, lo, hi, v in ((dx, box[0], box[2], p[0]), (dy, box[1], box[3], p[1])):
+            if abs(d) < 1e-12:
+                if v < lo or v > hi:
+                    return False
+                continue
+            a, b = (lo - v) / d, (hi - v) / d
+            if a > b:
+                a, b = b, a
+            t0, t1 = max(t0, a), min(t1, b)
+            if t0 > t1:
+                return False
+        return True
+
+    def _check_strokes(self, mobs, texts, where):
+        """Lines, arcs and angle marks that run through a label (e.g. a vertex letter inside an angle
+        arc, a side's label sitting on another line), and angle marks drawn on the reflex side."""
+        from manim import Angle, CoordinateSystem, VMobject
+        text_ids = set()
+        for m, _ in texts:
+            text_ids.update(id(x) for x in m.get_family())
+        strokes = []
+        def walk(m, depth=0):
+            if isinstance(m, CoordinateSystem) or id(m) in text_ids:
+                return   # axes and grids carry their own labels on purpose
+            if isinstance(m, Angle):
+                try:
+                    if abs(m.get_value()) > 3.1426:
+                        lab = self._label(m)
+                        self._add(("reflex", id(m)), f"{where}: an {lab} mark is drawn on the outer "
+                                  f"{round(abs(m.get_value()) * 57.2958)}° side; mark the inner angle "
+                                  "(swap the lines, or use other_angle / quadrant)")
+                except Exception:  # noqa: BLE001
+                    pass
+            if isinstance(m, VMobject) and len(getattr(m, "points", ())) >= 2:
+                try:
+                    if (m.get_stroke_opacity() or 0) > 0.05 and (m.get_stroke_width() or 0) > 0.5:
+                        strokes.append(m)
+                except Exception:  # noqa: BLE001
+                    pass
+            if depth < 8:
+                for c in m.submobjects:
+                    walk(c, depth + 1)
+        for m in mobs:
+            walk(m)
+        for t, b in texts:
+            # shrink the label box, so a line passing just beside the glyphs is not reported
+            sx, sy = (b[2] - b[0]) * 0.18, (b[3] - b[1]) * 0.18
+            box = (b[0] + sx, b[1] + sy, b[2] - sx, b[3] - sy)
+            if box[2] <= box[0] or box[3] <= box[1]:
+                continue
+            for m in strokes:
+                pts = m.points
+                if (pts[:, 0].max() < box[0] or pts[:, 0].min() > box[2]
+                        or pts[:, 1].max() < box[1] or pts[:, 1].min() > box[3]):
+                    continue
+                if any(self._hits_box(pts[i], pts[i + 1], box) for i in range(len(pts) - 1)):
+                    lt, lm = self._label(t), self._label(m)
+                    self._add(("cross", lt, lm), f"{where}: {lm} (a line or arc) runs through {lt}; "
+                              "move the label off the line")
+                    break
 
     def _add(self, key, text):
         if key in self.seen or len(self.issues) >= self.MAX:
@@ -499,17 +566,20 @@ def use_dotted_right_angles() -> None:
                 d.set_stroke(color=color, width=0)
 
         def init(self, line1, line2, *args, elbow=False, **kwargs):
+            right = elbow or kwargs.get("dot")
             if elbow:
-                # without the square, Angle measures counter-clockwise, which can be the 270° side:
-                # measure first and take the other side if needed, so the arc marks the 90° angle
-                probe_kw = {k: kwargs[k] for k in ("quadrant", "other_angle") if k in kwargs}
-                probe = Angle(line1, line2, *args, **probe_kw)
-                if probe.get_value() > PI:
-                    kwargs["other_angle"] = not kwargs.get("other_angle", False)
                 kwargs["dot"] = True
                 if kwargs.get("radius") is None:
                     kwargs["radius"] = 0.4
             orig(self, line1, line2, *args, elbow=False, **kwargs)
+            # Angle measures counter-clockwise (other_angle: clockwise, negative value), so a right
+            # angle can come out as the 270° side, drawn around the outside of the vertex. A right-angle
+            # mark always belongs on the < 180° side: rebuild it with the other direction.
+            if right and abs(self.get_value()) > PI + 1e-3:
+                kwargs["other_angle"] = not kwargs.get("other_angle", False)
+                for m in list(self.submobjects):
+                    self.remove(m)
+                orig(self, line1, line2, *args, elbow=False, **kwargs)
             sync_dot(self)
         Angle.__init__ = init
 
@@ -586,6 +656,7 @@ def main() -> None:
         construct = scene.construct
         def construct_and_close():
             construct()
+            LAYOUT.check(scene, progress.t, None)   # objects added without a play() at the end
             progress.close_section(scene)   # the last scene's pause, if any
         scene.construct = construct_and_close
         scene.render()
