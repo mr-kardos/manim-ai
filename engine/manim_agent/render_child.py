@@ -63,6 +63,8 @@ class Progress:
         if sec is None:
             return
         sec["duration"] = round(self.t - sec["start"], 3)
+        if sec["duration"] > 0:
+            LAYOUT.check_fill(scene, sec["name"], self.t)
         pause = self.plan_pauses.get(str(sec["index"]), 0.0)
         if pause > 0 and self.hold is not None:
             sec["pause"] = pause
@@ -136,8 +138,66 @@ class LayoutCheck:
     one in the preview frames (each extra round is another paid API call)."""
     MAX = 12
 
+    FILL = 0.6   # the content of a finished scene should span at least this much of the usable height/width
+
     def __init__(self):
         self.issues, self.seen = [], set()
+        self.lanes = {}   # safe lanes of a vertical video (config.SAFE_LANES), not usable space
+
+    def _frame(self, scene):
+        from manim import config
+        frame = getattr(scene.camera, "frame", None)
+        if frame is not None and hasattr(frame, "width"):
+            c = frame.get_center()
+            return float(c[0]), float(c[1]), float(frame.width), float(frame.height)
+        return 0.0, 0.0, float(config.frame_width), float(config.frame_height)
+
+    def check_fill(self, scene, name, t):
+        """At the end of a scene: does the content use the frame, top to bottom and side to side?
+        A wide but flat strip of content (or a narrow column) leaves the video looking empty."""
+        if len(self.issues) >= self.MAX:
+            return
+        try:
+            from manim import ThreeDScene
+            if isinstance(scene, ThreeDScene):
+                return
+            mobs = [m for m in scene.mobjects if self._visible(m)]
+            boxes = [b for b in (self._box(m) for m in mobs) if b]
+            texts = self._texts(mobs)
+            # a title card or a single closing line is fine as it is
+            if not boxes or (len(texts) <= 2 and len(texts) == len(mobs)):
+                return
+            cx, cy, fw, fh = self._frame(scene)
+            top = cy + fh / 2 - 0.4 - self.lanes.get("top", 0) * fh
+            bottom = cy - fh / 2 + 0.4 + self.lanes.get("bottom", 0) * fh
+            left = cx - fw / 2 + 0.5
+            right = cx + fw / 2 - 0.5 - self.lanes.get("right", 0) * fw
+            # a title band at the top is not content: measure the space under it
+            text_ids = {id(m) for m in texts}
+            titles = [(m, b) for m, b in zip(mobs, (self._box(m) for m in mobs))
+                      if b and id(m) in text_ids and b[3] > top - 0.6 and b[3] - b[1] < 1.6]
+            if titles and len(titles) < len(mobs):
+                title_ids = {id(m) for m, _ in titles}
+                top = min(b[1] for _, b in titles) - 0.2
+                boxes = [b for m, b in zip(mobs, (self._box(m) for m in mobs)) if b and id(m) not in title_ids]
+            x0 = max(left, min(b[0] for b in boxes)); x1 = min(right, max(b[2] for b in boxes))
+            y0 = max(bottom, min(b[1] for b in boxes)); y1 = min(top, max(b[3] for b in boxes))
+            fill_h = max(0.0, y1 - y0) / max(1e-6, top - bottom)
+            fill_w = max(0.0, x1 - x0) / max(1e-6, right - left)
+            short = []
+            if fill_h < self.FILL:
+                short.append(f"{round(100 * fill_h)}% of the usable height (y {y0:.1f} … {y1:.1f} of "
+                             f"{bottom:.1f} … {top:.1f})")
+            if fill_w < self.FILL:
+                short.append(f"{round(100 * fill_w)}% of the usable width (x {x0:.1f} … {x1:.1f} of "
+                             f"{left:.1f} … {right:.1f})")
+            if short:
+                self._add(("fill", name), f"end of scene „{name}” at {t:.1f} s: the content covers only "
+                          + " and ".join(short) + ". Fill the frame: scale the figure/formulas up "
+                          "(scale_to_fit_height / scale_to_fit_width against the free space), place text "
+                          "beside or below the figure, and spread the parts to use the empty bands")
+        except Exception:  # noqa: BLE001 - a check must never break a render
+            pass
 
     @staticmethod
     def _visible(m):
@@ -642,6 +702,11 @@ def main() -> None:
             config.tex_dir = os.environ["MANIM_AGENT_TEX_DIR"]
 
         apply_canvas_and_style(config, a.aspect)
+        try:
+            from manim_agent import config as cfg
+            LAYOUT.lanes = dict(cfg.SAFE_LANES.get(a.aspect) or {})
+        except Exception:  # noqa: BLE001
+            pass
         install_hooks(progress, config)
 
         with open(a.scene_file, encoding="utf-8") as f:

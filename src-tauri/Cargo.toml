@@ -1,6 +1,6 @@
 [package]
 name = "manim-ai"
-version = "0.2.2"
+version = "0.2.3"
 description = "Manim AI – math animations from a conversation"
 edition = "2021"
 rust-version = "1.77.2"
