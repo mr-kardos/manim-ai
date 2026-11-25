@@ -10,7 +10,10 @@
   <!-- First run: install the environment, then ask for the API key -->
   <section id="setup" class="setup" hidden>
     <div class="setup-card">
-      <h1 class="serif">Manim AI</h1>
+      <div class="setup-brand">
+        <img class="logo-lg" id="setupLogo" alt="" />
+        <h1 class="serif">Manim AI</h1>
+      </div>
       <div id="setupInstall">
         <p class="lead" id="setupLead">Az első indításkor letöltöm, ami az animációkhoz kell: Python, Manim és LaTeX. Kb. 600&nbsp;MB, néhány perc, és csak egyszer kell.</p>
         <ol class="steps" id="steps">
@@ -25,7 +28,7 @@
         </div>
         <p class="status" id="setupStatus"></p>
         <div class="row">
-          <button class="primary" id="btnInstall">Telepítés indítása</button>
+          <button class="primary" id="btnInstall"><i data-ico="download"></i><span>Telepítés indítása</span></button>
         </div>
         <details class="log"><summary>Részletek</summary><pre id="setupLog"></pre></details>
       </div>
@@ -33,200 +36,410 @@
         <p class="lead">Utolsó lépés: az Anthropic API-kulcsod. A gép jelszókezelőjében tárolom, máshová nem kerül.</p>
         <label class="field">
           <span>API-kulcs</span>
-          <input type="password" id="keyInput" placeholder="sk-ant-…" autocomplete="off" spellcheck="false" />
+          <div class="input-with-btn">
+            <input type="password" id="keyInput" placeholder="sk-ant-…" autocomplete="off" spellcheck="false" />
+            <button type="button" class="ghost icon-btn" id="btnKeyToggle1" title="Megjelenítés / elrejtés" aria-label="Megjelenítés"><i data-ico="eye"></i></button>
+          </div>
         </label>
         <p class="hint">Kulcsot a <a href="#" data-link="https://console.anthropic.com/settings/keys">console.anthropic.com</a> oldalon hozhatsz létre.</p>
         <p class="status" id="keyStatus"></p>
-        <div class="row"><button class="primary" id="btnSaveKey">Kulcs mentése</button></div>
+        <div class="row"><button class="primary" id="btnSaveKey"><i data-ico="check"></i><span>Kulcs mentése</span></button></div>
       </div>
     </div>
   </section>
 
-  <!-- Main window -->
+  <!-- Main studio window -->
   <main id="app" class="app" hidden>
-    <nav class="rail">
+    <!-- Left Sidebar: Projects -->
+    <nav class="rail" aria-label="Projektek">
       <div class="rail-head">
         <img class="logo" id="logo" alt="" />
         <span class="serif brand">Manim AI</span>
       </div>
-      <button class="new" id="btnNew">Új animáció</button>
+      <div class="rail-actions">
+        <button class="new" id="btnNew"><i data-ico="plus"></i><span>Új animáció</span></button>
+        <div class="rail-search">
+          <i data-ico="search" class="ico-sm"></i>
+          <input type="search" id="projSearch" placeholder="Projektek keresése…" spellcheck="false" aria-label="Projektek keresése" />
+        </div>
+      </div>
       <ul class="projects" id="projects"></ul>
       <div class="rail-foot">
         <div class="update" id="update" hidden></div>
-        <button class="ghost" id="btnSettings">Beállítások</button>
+        <div class="rail-foot-btns">
+          <button class="ghost small" id="btnSettings"><i data-ico="settings"></i><span>Beállítások</span></button>
+          <button class="ghost icon-btn" id="btnShortcuts" title="Billentyűparancsok (?)" aria-label="Billentyűparancsok"><i data-ico="keyboard"></i></button>
+        </div>
         <span class="ver" id="ver"></span>
       </div>
     </nav>
 
+    <!-- Center Stage -->
     <section class="stage">
       <header class="stage-head">
-        <input class="title serif" id="title" spellcheck="false" placeholder="Névtelen animáció" />
-        <span class="meta" id="projMeta" hidden></span>
+        <div class="stage-title-wrap">
+          <input class="title serif" id="title" spellcheck="false" placeholder="Névtelen animáció" />
+          <span class="meta" id="projMeta" hidden></span>
+        </div>
+        <nav class="stepper" id="stepper" aria-label="Munkafolyamat">
+          <button type="button" class="step-pill" data-step="script"><i data-ico="fileText"></i><span>1. Szkript</span></button>
+          <span class="step-arrow"></span>
+          <button type="button" class="step-pill" data-step="generate"><i data-ico="sparkles"></i><span>2. Generálás</span></button>
+          <span class="step-arrow"></span>
+          <button type="button" class="step-pill" data-step="edit"><i data-ico="sliders"></i><span>3. Szerkesztés</span></button>
+          <span class="step-arrow"></span>
+          <button type="button" class="step-pill" data-step="export"><i data-ico="download"></i><span>4. Export</span></button>
+        </nav>
+        <div class="stage-head-tools" id="stageTools" hidden>
+          <button type="button" class="ghost icon-btn" id="btnProjFolder" title="Projekt mappájának megnyitása" aria-label="Projekt mappa"><i data-ico="folder"></i></button>
+          <button type="button" class="small primary-soft" id="btnQuickExport" title="Ugrás a végső videó exportálására"><i data-ico="download"></i><span>Export</span></button>
+        </div>
       </header>
 
-      <!-- Start screen: everything about the video is chosen here, before the first chat message -->
+      <!-- Start screen: script + video settings before first generation -->
       <div class="starter" id="starter" hidden>
-        <div class="starter-intro">
-          <h2 class="serif">Mit animáljunk?</h2>
-          <p>Állítsd be a videót, aztán írd le a témát a jobb oldali mezőbe. A beállítások az első üzenettel együtt indulnak.</p>
-        </div>
         <div class="starter-grid">
-          <div class="opts">
-            <div class="opt">
-              <span class="opt-label">Képarány</span>
-              <div class="aspects" id="aspects" role="radiogroup" aria-label="Képarány">
-                <button type="button" data-aspect="16:9"><i style="--w:32px;--h:18px"></i>16:9<small>YouTube, prezentáció</small></button>
-                <button type="button" data-aspect="9:16"><i style="--w:14px;--h:25px"></i>9:16<small>Shorts, Reels, TikTok</small></button>
-                <button type="button" data-aspect="1:1"><i style="--w:22px;--h:22px"></i>1:1<small>Instagram</small></button>
-                <button type="button" data-aspect="4:3"><i style="--w:28px;--h:21px"></i>4:3<small>régi kivetítő</small></button>
+          <div class="starter-left">
+            <div class="starter-card prompt-card">
+              <div class="card-head">
+                <div>
+                  <h2 class="serif">Mit animáljunk?</h2>
+                  <p class="hint">Írd le röviden a témát, vagy illeszd be a teljes narrációs forgatókönyvet.</p>
+                </div>
+                <button type="button" class="ghost small" id="btnImportScriptStart" title="Forgatókönyv betöltése fájlból (.txt, .md)"><i data-ico="upload"></i><span>Fájl betöltése</span></button>
+              </div>
+              <textarea id="starterPrompt" rows="4" placeholder="Pl.: A derivált mint az érintő meredeksége – vagy illeszd be ide a teljes szövegkönyvet jelenetekre bontva…"></textarea>
+              <div class="prompt-foot">
+                <label class="mode" title="Ha bekapcsolod, Claude a bekezdéseid sorrendjét és tagolását jelenetekre (next_section) bontva követi.">
+                  <input type="checkbox" id="scriptMode" />
+                  <span class="switch"></span>
+                  <span>Narrációs forgatókönyvként tagolja jelenetekre</span>
+                </label>
+                <button type="button" class="primary" id="btnStartGen"><i data-ico="sparkles"></i><span>Animáció készítése</span></button>
               </div>
             </div>
-            <div class="opt">
-              <span class="opt-label">Tartalom</span>
-              <label class="mode big">
-                <input type="checkbox" id="modeExplain" checked /><span class="switch"></span>
-                <span><b>Magyarázó szöveg</b><small id="modeHint"></small></span>
-              </label>
-            </div>
-            <div class="opt">
-              <span class="opt-label">Hossz</span>
-              <div class="seg" data-opt="length" role="radiogroup" aria-label="Hossz">
-                <button type="button" data-value="">Automatikus</button>
-                <button type="button" data-value="tiny">Nagyon rövid · ~15 mp</button>
-                <button type="button" data-value="short">Rövid · ~30 mp</button>
-                <button type="button" data-value="medium">Közepes · 1–2 perc</button>
-                <button type="button" data-value="long">Hosszú · 3–5 perc</button>
+
+            <div class="starter-card opts">
+              <div class="opt">
+                <span class="opt-label">Képarány</span>
+                <div class="aspects" id="aspects" role="radiogroup" aria-label="Képarány">
+                  <button type="button" data-aspect="16:9"><i style="--w:30px;--h:17px"></i><b>16:9</b><small>YouTube, előadás</small></button>
+                  <button type="button" data-aspect="9:16"><i style="--w:13px;--h:23px"></i><b>9:16</b><small>Shorts, Reels, TikTok</small></button>
+                  <button type="button" data-aspect="1:1"><i style="--w:20px;--h:20px"></i><b>1:1</b><small>Instagram</small></button>
+                  <button type="button" data-aspect="4:3"><i style="--w:26px;--h:19px"></i><b>4:3</b><small>kivetítő</small></button>
+                </div>
               </div>
-            </div>
-            <div class="opt">
-              <span class="opt-label">Tempó</span>
-              <div class="seg" data-opt="pace" role="radiogroup" aria-label="Tempó">
-                <button type="button" data-value="calm">Nyugodt</button>
-                <button type="button" data-value="">Normál</button>
-                <button type="button" data-value="fast">Pörgős</button>
+              <div class="opt-split">
+                <div class="opt">
+                  <span class="opt-label">Tartalom</span>
+                  <label class="mode big">
+                    <input type="checkbox" id="modeExplain" checked /><span class="switch"></span>
+                    <span><b>Magyarázó szöveg</b><small id="modeHint"></small></span>
+                  </label>
+                </div>
+                <div class="opt">
+                  <span class="opt-label">Tempó</span>
+                  <div class="seg" data-opt="pace" role="radiogroup" aria-label="Tempó">
+                    <button type="button" data-value="calm">Nyugodt</button>
+                    <button type="button" data-value="">Normál</button>
+                    <button type="button" data-value="fast">Pörgős</button>
+                  </div>
+                </div>
               </div>
-            </div>
-            <div class="opt">
-              <span class="opt-label">Színpaletta</span>
-              <div class="themes" id="themes" role="radiogroup" aria-label="Színséma"></div>
-              <div class="palette" id="newPalette" aria-label="Saját színek"></div>
+              <div class="opt">
+                <span class="opt-label">Hossz</span>
+                <div class="seg" data-opt="length" role="radiogroup" aria-label="Hossz">
+                  <button type="button" data-value="">Automatikus</button>
+                  <button type="button" data-value="tiny">~15 mp</button>
+                  <button type="button" data-value="short">~30 mp</button>
+                  <button type="button" data-value="medium">1–2 perc</button>
+                  <button type="button" data-value="long">3–5 perc</button>
+                </div>
+              </div>
+              <div class="opt">
+                <span class="opt-label">Színpaletta</span>
+                <div class="themes" id="themes" role="radiogroup" aria-label="Színséma"></div>
+                <div class="palette" id="newPalette" aria-label="Saját színek"></div>
+              </div>
             </div>
           </div>
-          <figure class="mock-wrap">
-            <div class="mock" id="mock" aria-hidden="true">
-              <div class="mock-inner">
-              <div class="mock-title serif" id="mockTitle">A derivált szemléletesen</div>
-              <svg viewBox="0 0 200 130" class="mock-fig">
-                <line x1="10" y1="108" x2="190" y2="108" class="ax" /><line x1="100" y1="4" x2="100" y2="126" class="ax" />
-                <path d="M20,10 Q100,190 180,10" class="c0" />
-                <line x1="100" y1="122.5" x2="180" y2="32.5" class="c1" />
-                <circle cx="140" cy="77.5" r="4.5" class="c2" />
-                <text x="150" y="98" class="lbl">P(2; 4)</text>
-              </svg>
-              <div class="mock-formula serif"><i>m</i> = 1,5</div>
-              <div class="mock-caption" id="mockCaption">Az érintő meredeksége a pontbeli derivált.</div>
+
+          <div class="starter-right">
+            <figure class="mock-wrap starter-card">
+              <div class="mock" id="mock" aria-hidden="true">
+                <div class="mock-inner">
+                  <div class="mock-title serif" id="mockTitle">A derivált szemléletesen</div>
+                  <svg viewBox="0 0 200 130" class="mock-fig">
+                    <line x1="10" y1="108" x2="190" y2="108" class="ax" /><line x1="100" y1="4" x2="100" y2="126" class="ax" />
+                    <path d="M20,10 Q100,190 180,10" class="c0" />
+                    <line x1="100" y1="122.5" x2="180" y2="32.5" class="c1" />
+                    <circle cx="140" cy="77.5" r="4.5" class="c2" />
+                    <text x="150" y="98" class="lbl">P(2; 4)</text>
+                  </svg>
+                  <div class="mock-formula serif"><i>m</i> = 1,5</div>
+                  <div class="mock-caption" id="mockCaption">Az érintő meredeksége a pontbeli derivált.</div>
+                </div>
+                <div class="lanes" id="mockLanes" hidden>
+                  <div class="lane top"></div><div class="lane bottom"></div>
+                </div>
               </div>
-              <div class="lanes" id="mockLanes" hidden>
-                <div class="lane top"></div><div class="lane bottom"></div>
+              <figcaption class="hint" id="mockCap"></figcaption>
+            </figure>
+
+            <div class="starter-card ideas">
+              <div class="ideas-head">
+                <span class="opt-label">Sablon ötletek</span>
+                <div class="idea-cats" id="ideaCats"></div>
+              </div>
+              <div class="examples" id="examples"></div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Active Project Workspace: Preview (top) + Studio Dock (bottom) -->
+      <div class="workspace" id="workspace" hidden>
+        <div class="preview-area" id="previewArea">
+          <div class="screen-wrap" id="screenWrap">
+            <div class="screen" id="screen">
+              <video id="video" playsinline hidden></video>
+              <div class="scene-badge" id="sceneBadge" hidden></div>
+              <div class="lanes" id="lanes" hidden aria-hidden="true">
+                <div class="lane top"></div>
+                <div class="lane bottom"><span>Leírás, hang – maradjon üresen</span></div>
+              </div>
+              <div class="empty" id="empty">
+                <div class="empty-ico"><i data-ico="film"></i></div>
+                <h2 class="serif">Még nincs előnézet</h2>
+                <p>Írd le a jobb oldali mezőben, mit szeretnél látni. Minden kérés után elkészül egy gyors előnézet, amit utána API-költség nélkül szerkeszthetsz.</p>
+              </div>
+              <div class="working" id="working" hidden>
+                <span class="spinner"></span>
+                <span id="workingText">Renderelés…</span>
+                <span class="working-pct" id="workingPct" hidden></span>
               </div>
             </div>
-            <figcaption class="hint" id="mockCap"></figcaption>
-          </figure>
+          </div>
+
+          <!-- Custom Studio Transport Bar -->
+          <div class="transport" id="transport" hidden>
+            <div class="tr-controls">
+              <button type="button" class="ghost icon-btn" id="btnPrevScene" title="Előző jelenet (Shift+Balra)" aria-label="Előző jelenet"><i data-ico="prevScene"></i></button>
+              <button type="button" class="ghost icon-btn" id="btnStepBack" title="Visszalépés -0,1 mp (Balra nyíl)" aria-label="Visszalépés"><i data-ico="stepBack"></i></button>
+              <button type="button" class="tr-play" id="btnPlay" title="Lejátszás / szünet (Szóköz)" aria-label="Lejátszás"><i data-ico="play"></i></button>
+              <button type="button" class="ghost icon-btn" id="btnStepFwd" title="Előrelépés +0,1 mp (Jobbra nyíl)" aria-label="Előrelépés"><i data-ico="stepForward"></i></button>
+              <button type="button" class="ghost icon-btn" id="btnNextScene" title="Következő jelenet (Shift+Jobbra)" aria-label="Következő jelenet"><i data-ico="nextScene"></i></button>
+            </div>
+            <div class="tr-scrub-wrap" id="scrubWrap" role="slider" aria-label="Lejátszási pozíció" tabindex="0">
+              <div class="tr-scrub-track">
+                <div class="tr-scrub-fill" id="scrubFill"></div>
+                <div class="tr-scrub-ticks" id="scrubTicks"></div>
+                <div class="tr-scrub-thumb" id="scrubThumb"></div>
+              </div>
+            </div>
+            <span class="tr-time" id="timeLabel">0:00,0 / 0:00,0</span>
+            <div class="tr-right">
+              <button type="button" class="ghost small tr-rate" id="btnPlayRate" title="Előnézet lejátszási sebessége (nem módosítja a videót)">1×</button>
+              <button type="button" class="ghost icon-btn" id="btnLoop" title="Ismétlés ki/be (L)" aria-label="Ismétlés"><i data-ico="loop"></i></button>
+              <button type="button" class="ghost icon-btn" id="btnLanesToggle" title="TikTok / Reels biztonsági sávok megjelenítése" aria-label="Biztonsági sávok" hidden><i data-ico="safeArea"></i></button>
+              <button type="button" class="ghost icon-btn" id="btnSnapshot" title="Aktuális képkocka mentése PNG képként" aria-label="Képkocka mentése"><i data-ico="camera"></i></button>
+              <button type="button" class="ghost icon-btn" id="btnTheater" title="Nagyobb előnézet váltása" aria-label="Nagyobb előnézet"><i data-ico="maximize"></i></button>
+            </div>
+          </div>
+
+          <!-- Version History Strip -->
+          <div class="versions" id="versions" hidden>
+            <span class="label"><i data-ico="history" class="ico-sm"></i><span>Változatok</span></span>
+            <div class="chips" id="chips"></div>
+            <button class="ghost small" id="btnRevert" hidden><i data-ico="reset"></i><span>Visszatérés ehhez</span></button>
+          </div>
         </div>
-        <div class="opt ideas">
-          <span class="opt-label">Ötletek – kattints, és a szöveg a chatbe kerül</span>
-          <div class="examples" id="examples"></div>
+
+        <!-- Horizontal Splitter between Preview and Studio Dock -->
+        <div class="h-splitter" id="splitStage" role="separator" aria-orientation="horizontal" aria-label="Előnézet és szerkesztő aránya" title="Húzd az előnézet méretezéséhez (dupla kattintás: alapméret)"></div>
+
+        <!-- Studio Dock: Timeline / Manual Editor / Code / Export / Log -->
+        <section class="dock" id="dock">
+          <nav class="dock-tabs" id="dockTabs" role="tablist" aria-label="Szerkesztő eszközök">
+            <button type="button" class="dock-tab on" data-dock="timeline" role="tab" aria-selected="true">
+              <i data-ico="timeline"></i><span>Idővonal</span>
+            </button>
+            <button type="button" class="dock-tab" data-dock="editor" role="tab" aria-selected="false">
+              <i data-ico="sliders"></i><span>Kézi szerkesztő</span><span class="badge" id="dockEdBadge" hidden>0</span>
+            </button>
+            <button type="button" class="dock-tab" data-dock="code" role="tab" aria-selected="false">
+              <i data-ico="code"></i><span>Kód</span><i class="dot" id="dockCodeDot" hidden></i>
+            </button>
+            <button type="button" class="dock-tab" data-dock="export" role="tab" aria-selected="false">
+              <i data-ico="download"></i><span>Export</span><span class="badge subtle" id="dockExpBadge" hidden>0</span>
+            </button>
+            <button type="button" class="dock-tab" data-dock="log" role="tab" aria-selected="false">
+              <i data-ico="terminal"></i><span>Napló</span><i class="dot err" id="dockLogDot" hidden></i>
+            </button>
+            <span class="dock-free" title="Az idővonal, a kézi szerkesztő, a kód szerkesztése és az export a gépeden fut, nem hívja a Claude API-t.">
+              <i data-ico="check" class="ico-xs"></i><span>API-költség nélkül</span>
+            </span>
+          </nav>
+
+          <div class="dock-body">
+            <!-- Panel 1: Timeline -->
+            <div class="dock-panel" data-panel="timeline">
+              <section class="timeline" id="timeline"></section>
+              <p class="dock-empty" id="tlEmptyHint" hidden>Az első előnézet elkészülte után itt jelenik meg a jelenetek idővonala, a hangalámondás és a fedővideó sáv.</p>
+            </div>
+
+            <!-- Panel 2: Manual Tweaks Editor -->
+            <div class="dock-panel" data-panel="editor" hidden>
+              <section class="editor" id="editor">
+                <header class="ed-head">
+                  <nav class="tabs" id="edTabs" role="tablist"></nav>
+                  <div class="ed-head-tools">
+                    <div class="ed-search-wrap" id="edSearchWrap">
+                      <i data-ico="search" class="ico-xs"></i>
+                      <input type="search" id="edSearch" placeholder="Keresés…" spellcheck="false" aria-label="Elemek keresése" />
+                    </div>
+                    <button type="button" class="ghost small" id="edChangedOnly" title="Csak a módosított mezők mutatása">Módosítottak</button>
+                    <span class="undo">
+                      <button type="button" class="ghost icon-btn" id="edUndo" title="Visszavonás (Ctrl+Z)" aria-label="Visszavonás"><i data-ico="undo"></i></button>
+                      <button type="button" class="ghost icon-btn" id="edRedo" title="Újra (Ctrl+Y vagy Ctrl+Shift+Z)" aria-label="Újra"><i data-ico="redo"></i></button>
+                    </span>
+                  </div>
+                </header>
+                <div class="ed-subbar" id="edSceneFilter" hidden></div>
+                <div class="latex-bar" id="latexBar" hidden>
+                  <span class="latex-lbl"><i data-ico="sigma" class="ico-xs"></i><span>LaTeX</span></span>
+                  <div class="latex-btns" id="latexBtns"></div>
+                </div>
+                <p class="ed-note" id="edNote" hidden></p>
+                <div class="ed-body" id="edBody"></div>
+              </section>
+            </div>
+
+            <!-- Panel 3: Direct Local Python Code Editor -->
+            <div class="dock-panel" data-panel="code" hidden>
+              <div class="code-studio">
+                <header class="code-head">
+                  <span class="code-info" id="codeInfo">scene.py – szerkeszd szabadon és rendereld helyben</span>
+                  <div class="code-tools">
+                    <button type="button" class="ghost small" id="btnCodeCopy" title="Kód másolása vágólapra"><i data-ico="copy"></i><span>Másolás</span></button>
+                    <button type="button" class="ghost small" id="btnCodeReset" disabled title="Nem mentett módosítások elvetése"><i data-ico="reset"></i><span>Visszaállítás</span></button>
+                    <button type="button" class="primary small" id="btnCodeRender" disabled title="Kód mentése és helyi előnézet renderelése API-hívás nélkül (Ctrl+Enter)"><i data-ico="playOutline"></i><span>Helyi renderelés (0 $)</span></button>
+                  </div>
+                </header>
+                <div class="code-error" id="codeError" hidden></div>
+                <div class="code-wrap">
+                  <pre class="code-lines" id="codeLines" aria-hidden="true">1</pre>
+                  <textarea class="code-input" id="codeInput" spellcheck="false" autocomplete="off" autocorrect="off" autocapitalize="off" placeholder="(még nincs kód)"></textarea>
+                </div>
+              </div>
+            </div>
+
+            <!-- Panel 4: Dedicated Export Studio -->
+            <div class="dock-panel" data-panel="export" hidden>
+              <div class="export-studio" id="exportStudio">
+                <div class="export-cards" id="qualityCards" role="radiogroup" aria-label="Videó minősége">
+                  <button type="button" class="q-card" data-q="m">
+                    <b>720p · 30 fps</b>
+                    <small class="q-res"></small>
+                    <span>Gyors ellenőrzéshez, kisebb fájl</span>
+                  </button>
+                  <button type="button" class="q-card on" data-q="h">
+                    <b>Full HD · 1080p, 60 fps</b>
+                    <small class="q-res"></small>
+                    <span>Ajánlott YouTube-ra, Shorts-ra és előadásra</span>
+                  </button>
+                  <button type="button" class="q-card" data-q="p">
+                    <b>2K · 1440p, 60 fps</b>
+                    <small class="q-res"></small>
+                    <span>Extra éles képletek és finom vonalak</span>
+                  </button>
+                  <button type="button" class="q-card" data-q="k">
+                    <b>4K · 2160p, 60 fps</b>
+                    <small class="q-res"></small>
+                    <span>Maximális részletesség, hosszabb renderelés</span>
+                  </button>
+                </div>
+                <div class="export-summary" id="exportSummary"></div>
+                <div class="export-actions">
+                  <button type="button" class="primary" id="btnExport"><i data-ico="download"></i><span>Végső videó készítése</span></button>
+                  <span class="export-result" id="exportResult" hidden>
+                    <i data-ico="check"></i>
+                    <span id="exportName"></span>
+                    <button type="button" class="ghost small" id="btnSaveAs"><i data-ico="download"></i><span>Mentés másként…</span></button>
+                    <button type="button" class="ghost small" id="btnReveal"><i data-ico="folder"></i><span>Mappa</span></button>
+                  </span>
+                </div>
+                <div class="export-history" id="exportHistory" hidden>
+                  <h4>Korábban exportált videók</h4>
+                  <ul class="export-list" id="exportList"></ul>
+                </div>
+              </div>
+            </div>
+
+            <!-- Panel 5: Render Log -->
+            <div class="dock-panel" data-panel="log" hidden>
+              <div class="log-studio">
+                <header class="log-head">
+                  <span class="hint">Manim és LaTeX kimenet</span>
+                  <div class="log-tools">
+                    <button type="button" class="ghost small" id="btnLogCopy"><i data-ico="copy"></i><span>Másolás</span></button>
+                    <button type="button" class="ghost small" id="btnLogClear"><i data-ico="trash"></i><span>Törlés</span></button>
+                  </div>
+                </header>
+                <pre id="renderLog" class="log-pre"></pre>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- Pending manual changes bar: applied together locally, no API call -->
+        <div class="pending" id="pending" hidden>
+          <span class="pending-badge" id="edCount"></span>
+          <small>a gépeden renderelődik, API-költség nélkül</small>
+          <button type="button" class="ghost small" id="edDiscard"><i data-ico="x"></i><span>Elvetés</span></button>
+          <button type="button" class="primary small" id="edApply"><i data-ico="check"></i><span>Előnézet frissítése</span></button>
         </div>
-      </div>
-
-      <div class="screen" id="screen">
-        <video id="video" controls playsinline hidden></video>
-        <div class="lanes" id="lanes" hidden aria-hidden="true">
-          <div class="lane top"></div>
-          <div class="lane bottom"><span>Leírás, hang – maradjon üresen</span></div>
-        </div>
-        <div class="empty" id="empty">
-          <h2 class="serif">Még nincs előnézet</h2>
-          <p>Írd le a jobb oldali mezőben, mit szeretnél látni. Minden kérés után elkészül egy gyors előnézet.</p>
-        </div>
-        <div class="working" id="working" hidden><span class="spinner"></span><span id="workingText">Renderelés…</span></div>
-      </div>
-
-      <div class="versions" id="versions" hidden>
-        <span class="label">Változatok</span>
-        <div class="chips" id="chips"></div>
-        <button class="ghost small" id="btnRevert" hidden>Visszatérés ehhez</button>
-        <label class="lane-toggle" id="laneToggle" hidden><input type="checkbox" id="showLanes" checked /> Biztonsági sávok</label>
-      </div>
-
-      <!-- Scene timeline: per-scene speed, pauses between scenes, narration audio track -->
-      <section class="timeline" id="timeline" hidden></section>
-
-      <!-- Manual editor: changes literal values in the scene and re-renders locally, no API call -->
-      <section class="editor" id="editor" hidden>
-        <header class="ed-head">
-          <h3 class="serif">Kézi szerkesztés</h3>
-          <span class="free" title="A kézi módosítások a gépeden renderelődnek, nem hívják a Claude API-t.">API-költség nélkül</span>
-          <span class="undo">
-            <button type="button" class="ghost small" id="edUndo" title="Visszavonás (Ctrl+Z)" aria-label="Visszavonás">↶</button>
-            <button type="button" class="ghost small" id="edRedo" title="Újra (Ctrl+Y vagy Ctrl+Shift+Z)" aria-label="Újra">↷</button>
-          </span>
-          <nav class="tabs" id="edTabs" role="tablist"></nav>
-        </header>
-        <p class="ed-note" id="edNote" hidden></p>
-        <div class="ed-body" id="edBody"></div>
-      </section>
-
-      <div class="export" id="exportBar" hidden>
-        <select id="quality">
-          <option value="h">Full HD · 1080p, 60 fps</option>
-          <option value="m">Gyorsabb · 720p, 30 fps</option>
-          <option value="k">4K · 2160p, 60 fps</option>
-        </select>
-        <button class="primary" id="btnExport">Végső videó készítése</button>
-        <span class="export-result" id="exportResult" hidden>
-          <span id="exportName"></span>
-          <button class="ghost small" id="btnSaveAs">Mentés másként…</button>
-          <button class="ghost small" id="btnReveal">Megjelenítés mappában</button>
-        </span>
-      </div>
-
-      <div class="drawers" id="drawers" hidden>
-        <details id="codeDrawer"><summary>Kód</summary><pre id="code"></pre></details>
-        <details><summary>Renderelési napló</summary><pre id="renderLog"></pre></details>
-      </div>
-
-      <!-- pending manual changes (palette, timeline, editor): applied together, no API call -->
-      <div class="pending" id="pending" hidden>
-        <span id="edCount"></span>
-        <small>a gépeden renderelődik, API-költség nélkül</small>
-        <button type="button" class="ghost small" id="edDiscard">Elvetés</button>
-        <button type="button" class="primary small" id="edApply">Előnézet frissítése</button>
       </div>
     </section>
 
     <div class="splitter left" id="splitLeft" role="separator" aria-orientation="vertical" aria-label="Bal oldali sáv szélessége" title="Húzd a szélesség állításához (dupla kattintás: alapméret)"></div>
     <div class="splitter right" id="splitRight" role="separator" aria-orientation="vertical" aria-label="Jobb oldali sáv szélessége" title="Húzd a szélesség állításához (dupla kattintás: alapméret)"></div>
 
-    <aside class="chat">
+    <!-- Right Sidebar: Asszisztens -->
+    <aside class="chat" id="chatPanel" aria-label="Asszisztens">
+      <header class="chat-head">
+        <span class="chat-title"><i data-ico="sparkles"></i><span>Asszisztens</span></span>
+        <button type="button" class="ghost small" id="btnImportScriptChat" title="Forgatókönyv / szöveg betöltése fájlból (.txt, .md)"><i data-ico="upload"></i><span>Szkript</span></button>
+      </header>
       <div class="messages" id="messages"></div>
+      <div class="quick-chips" id="quickChips" hidden></div>
       <form class="composer" id="composer">
-        <textarea id="input" rows="3" placeholder="Írd le, mit szeretnél látni…"></textarea>
+        <textarea id="input" rows="3" placeholder="Írd le, mit szeretnél látni vagy módosítani…"></textarea>
         <div class="composer-row">
-          <span class="model" id="modelLabel"></span>
-          <button type="button" class="stop" id="btnStop" hidden>Leállítás</button>
-          <button type="submit" class="primary" id="btnSend">Küldés</button>
+          <select class="model-select" id="modelQuick" aria-label="Claude modell" title="AI modell választása">
+            <option value="claude-sonnet-5-5">Sonnet 5.5</option>
+            <option value="claude-opus-5-5">Opus 5.5</option>
+          </select>
+          <span class="composer-hint">Enter: küldés</span>
+          <button type="button" class="stop" id="btnStop" hidden><i data-ico="stopCircle"></i><span>Leállítás</span></button>
+          <button type="submit" class="primary" id="btnSend"><i data-ico="send"></i><span>Küldés</span></button>
         </div>
       </form>
     </aside>
   </main>
 
-  <!-- Settings -->
+  <!-- Hidden file input for script import -->
+  <input type="file" id="scriptFileInput" accept=".txt,.md,.tex,.srt" hidden />
+
+  <!-- Settings Dialog -->
   <dialog id="settings">
     <form method="dialog" class="settings">
-      <h2 class="serif">Beállítások</h2>
+      <div class="dialog-head">
+        <h2 class="serif">Beállítások</h2>
+        <button type="button" class="ghost icon-btn" id="btnSettingsClose" aria-label="Bezárás"><i data-ico="x"></i></button>
+      </div>
       <label class="field">
-        <span>Modell</span>
+        <span>Alapértelmezett modell</span>
         <select id="modelSelect">
           <option value="claude-sonnet-5-5">Claude Sonnet 5.5 – gyors, a legtöbb animációhoz elég</option>
           <option value="claude-opus-5-5">Claude Opus 5.5 – bonyolult animációkhoz, lassabb és drágább</option>
@@ -234,11 +447,14 @@
       </label>
       <label class="field">
         <span>API-kulcs</span>
-        <input type="password" id="keyInput2" placeholder="Új kulcs megadása (a mostani megmarad, ha üresen hagyod)" autocomplete="off" spellcheck="false" />
+        <div class="input-with-btn">
+          <input type="password" id="keyInput2" placeholder="Új kulcs megadása (a mostani megmarad, ha üresen hagyod)" autocomplete="off" spellcheck="false" />
+          <button type="button" class="ghost icon-btn" id="btnKeyToggle2" title="Megjelenítés / elrejtés" aria-label="Megjelenítés"><i data-ico="eye"></i></button>
+        </div>
       </label>
       <p class="status" id="settingsStatus"></p>
-      <h3 class="serif">Stílus</h3>
-      <p class="hint">Minden animációra érvényes. A betűtípus és a színek automatikusan beállítódnak. A magyar matematikai jelölést (tizedesvessző, ]a; b[, tg, lg …) Claude mindig követi; ide a további saját szokásaidat írd.</p>
+      <h3 class="serif">Globális stílus</h3>
+      <p class="hint">Minden új animációra érvényes. A magyar matematikai jelölést (tizedesvessző, ]a; b[, tg, lg …) Claude mindig követi; ide a további saját szokásaidat írd.</p>
       <label class="field">
         <span>Szöveg betűtípusa</span>
         <input id="styleFont" list="fontList" placeholder="Üresen: a Manim alapbetűje" spellcheck="false" />
@@ -256,14 +472,14 @@
         </select>
       </label>
       <div class="field">
-        <span>Színek</span>
+        <span>Alapszínek</span>
         <div class="swatches">
           <label><input type="color" id="styleBg" />Háttér</label>
           <label><input type="color" id="styleText" />Szöveg</label>
           <label><input type="color" id="stylePal0" />Fő objektumok</label>
           <label><input type="color" id="stylePal1" />Másodlagos</label>
           <label><input type="color" id="stylePal2" />Kiemelés</label>
-          <button type="button" class="ghost small" id="btnStyleReset">Alapértelmezett</button>
+          <button type="button" class="ghost small" id="btnStyleReset"><i data-ico="reset"></i><span>Alapértelmezett</span></button>
         </div>
       </div>
       <label class="field">
@@ -272,21 +488,54 @@
       </label>
       <div class="field">
         <span>Projektek mappája</span>
-        <div class="row"><code id="projectsDir"></code><button type="button" class="ghost small" id="btnOpenProjects">Megnyitás</button></div>
+        <div class="row"><code id="projectsDir"></code><button type="button" class="ghost small" id="btnOpenProjects"><i data-ico="folder"></i><span>Megnyitás</span></button></div>
       </div>
       <div class="field">
         <span>Python- és LaTeX-környezet</span>
         <div class="row"><code id="envDir"></code></div>
         <div class="row">
-          <button type="button" class="ghost small" id="btnRepair">Újratelepítés</button>
-          <button type="button" class="ghost small danger" id="btnRemoveEnv">Környezet törlése</button>
+          <button type="button" class="ghost small" id="btnRepair"><i data-ico="refresh"></i><span>Újratelepítés</span></button>
+          <button type="button" class="ghost small danger" id="btnRemoveEnv"><i data-ico="trash"></i><span>Környezet törlése</span></button>
         </div>
       </div>
       <div class="row end">
         <button value="cancel" class="ghost">Mégse</button>
-        <button value="save" class="primary" id="btnSettingsSave">Mentés</button>
+        <button value="save" class="primary" id="btnSettingsSave"><i data-ico="check"></i><span>Mentés</span></button>
       </div>
     </form>
+  </dialog>
+
+  <!-- Keyboard Shortcuts Dialog -->
+  <dialog id="shortcutsDialog">
+    <div class="settings shortcuts-body">
+      <div class="dialog-head">
+        <h2 class="serif">Billentyűparancsok</h2>
+        <button type="button" class="ghost icon-btn" id="btnShortcutsClose" aria-label="Bezárás"><i data-ico="x"></i></button>
+      </div>
+      <div class="shortcut-grid">
+        <div>
+          <h4>Lejátszás</h4>
+          <dl>
+            <div><dt><kbd>Szóköz</kbd></dt><dd>Lejátszás / megállítás</dd></div>
+            <div><dt><kbd>←</kbd> / <kbd>→</kbd></dt><dd>Léptetés ±0,1 mp</dd></div>
+            <div><dt><kbd>Shift</kbd>+<kbd>←</kbd>/<kbd>→</kbd></dt><dd>Előző / következő jelenet</dd></div>
+            <div><dt><kbd>L</kbd></dt><dd>Ismétlés ki / be</dd></div>
+            <div><dt><kbd>M</kbd></dt><dd>Hangsáv némítása</dd></div>
+          </dl>
+        </div>
+        <div>
+          <h4>Idővonal és szerkesztés</h4>
+          <dl>
+            <div><dt><kbd>S</kbd></dt><dd>Klipek elvágása a lejátszófejnél</dd></div>
+            <div><dt><kbd>C</kbd> / <kbd>V</kbd></dt><dd>Vágóeszköz / kijelölés</dd></div>
+            <div><dt><kbd>Delete</kbd></dt><dd>Kijelölt klipek törlése</dd></div>
+            <div><dt><kbd>Ctrl</kbd>+<kbd>Görgő</kbd></dt><dd>Idővonal nagyítása</dd></div>
+            <div><dt><kbd>Ctrl</kbd>+<kbd>Z</kbd> / <kbd>Y</kbd></dt><dd>Visszavonás / újra</dd></div>
+            <div><dt><kbd>Ctrl</kbd>+<kbd>Enter</kbd></dt><dd>Helyi módosítások / kód renderelése</dd></div>
+          </dl>
+        </div>
+      </div>
+    </div>
   </dialog>
 
   <div class="toast" id="toast" hidden></div>

@@ -14,6 +14,15 @@ async fn copy_file(src: String, dst: String) -> Result<(), String> {
         .map_err(|e| e.to_string())
 }
 
+/// Writes binary bytes (e.g. a PNG frame snapshot) to a user-chosen path.
+#[tauri::command]
+async fn write_binary_file(dst: String, data: Vec<u8>) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || std::fs::write(&dst, &data))
+        .await
+        .map_err(|e| e.to_string())?
+        .map_err(|e| e.to_string())
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let app = tauri::Builder::default()
@@ -31,6 +40,7 @@ pub fn run() {
             keys::has_api_key,
             keys::delete_api_key,
             copy_file,
+            write_binary_file,
         ])
         .build(tauri::generate_context!())
         .expect("error while running Manim AI");

@@ -161,13 +161,51 @@ class Project:
         self._set_meta(cost_usd=round(total, 6))
         return total
 
+    def exports_list(self) -> list[dict]:
+        """Previously exported final videos in exports/, newest first."""
+        exp_dir = self.root / "exports"
+        if not exp_dir.exists():
+            return []
+        items = []
+        for p in exp_dir.glob("*.mp4"):
+            try:
+                st = p.stat()
+                items.append({"name": p.name, "path": str(p), "size": st.st_size, "mtime": st.st_mtime})
+            except OSError:
+                continue
+        items.sort(key=lambda x: x["mtime"], reverse=True)
+        return items
+
+    def duplicate(self, new_title: str | None = None) -> "Project":
+        """Creates an independent copy of this project (scene, versions, renders, audio, overlays, history)."""
+        title = (new_title or f"{self.title} (másolat)").strip()
+        copy_proj = Project.create(title, base=self.root.parent)
+        meta = dict(self._meta())
+        meta["title"] = title
+        meta["pinned"] = False
+        meta["cost_usd"] = 0.0
+        (copy_proj.root / "meta.json").write_text(json.dumps(meta, ensure_ascii=False), encoding="utf-8")
+        for fname in ("scene.py", "history.json"):
+            src = self.root / fname
+            if src.is_file():
+                shutil.copy2(src, copy_proj.root / fname)
+        for sub in ("versions", "renders", "audio", "overlay"):
+            src_dir = self.root / sub
+            if src_dir.is_dir():
+                dst_dir = copy_proj.root / sub
+                dst_dir.mkdir(parents=True, exist_ok=True)
+                for item in src_dir.iterdir():
+                    if item.is_file():
+                        shutil.copy2(item, dst_dir / item.name)
+        return copy_proj
+
     def summary(self) -> dict:
         vs = self.versions()
         stamp = max((p.stat().st_mtime for p in self.root.iterdir()), default=0)
         return {"id": self.root.name, "title": self.title, "path": str(self.root), "versions": vs,
                 "aspect": self.aspect, "mode": self.mode, "cost": round(self.cost, 4),
                 "options": self.options, "speed": self.speed, "colors": self.colors, "plan": self.plan,
-                "pinned": self.pinned,
+                "pinned": self.pinned, "exports": self.exports_list(),
                 "latest_video": str(self.version_video(vs[-1])) if vs else None, "updated": stamp}
 
     @classmethod

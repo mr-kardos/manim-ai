@@ -89,6 +89,25 @@ def import_file(audio_dir: Path, src: str) -> dict:
     return {"file": name, "name": src_path.name, **info}
 
 
+def import_bytes(audio_dir: Path, raw: bytes, display_name: str = "Narráció.wav") -> dict:
+    """Saves recorded audio bytes (e.g. WAV from the in-app mic recorder) into the project and probes it."""
+    if not raw:
+        raise AudioError("A felvétel üres.")
+    audio_dir.mkdir(parents=True, exist_ok=True)
+    p = Path(display_name)
+    ext = p.suffix.lower() if p.suffix.lower() in EXTENSIONS else ".wav"
+    stem = re.sub(r"[^\w\-]+", "-", p.stem, flags=re.ASCII).strip("-")[:40] or "narracio"
+    name = f"{stem}-{uuid.uuid4().hex[:6]}{ext}"
+    dst = audio_dir / name
+    dst.write_bytes(raw)
+    try:
+        info = probe(dst)
+    except AudioError:
+        dst.unlink(missing_ok=True)
+        raise
+    return {"file": name, "name": p.name or f"Narráció{ext}", **info}
+
+
 def import_video(overlay_dir: Path, src: str) -> dict:
     """Copies a video into the project's overlay folder: file name, duration, size, whether it has sound."""
     src_path = Path(src)

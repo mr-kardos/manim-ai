@@ -144,7 +144,7 @@ class Bridge:
             emit({"type": "model", "model": self.model})
             return
         if self.busy and cmd in ("send", "export", "revert", "new", "open", "code_changed", "apply_tweaks",
-                                 "add_audio", "add_overlay", "set_clips"):
+                                 "save_code", "duplicate_project", "add_audio", "add_audio_data", "add_overlay", "set_clips"):
             emit({"type": "error", "message": "Még dolgozom az előző kérésen. Várd meg, vagy nyomd meg a Leállítás gombot."})
             return
         if cmd == "new":
@@ -155,6 +155,16 @@ class Bridge:
             project.colors = msg.get("colors")
             self.opened(project)
             emit({"type": "projects", "items": Project.list_summaries()})
+        elif cmd == "duplicate_project":
+            from pathlib import Path
+            target = Path(msg["project"])
+            if target.resolve().parent != cfg.PROJECTS_DIR.resolve() or not target.is_dir():
+                emit({"type": "error", "message": "Csak a projektek mappájában lévő projekt másolható."})
+                return
+            dup = Project.open(msg["project"]).duplicate(msg.get("title"))
+            self.opened(dup)
+            emit({"type": "projects", "items": Project.list_summaries()})
+            emit({"type": "project_duplicated", "title": dup.title})
         elif cmd == "open":
             self.opened(Project.open(msg["project"]))
         elif self.agent is None:
@@ -173,6 +183,8 @@ class Bridge:
             p = self.agent.project
             path = p.root / "versions" / f"v{int(v):03d}.py" if v else p.scene_file
             emit({"type": "code", "version": v, "code": path.read_text(encoding="utf-8") if path.exists() else ""})
+        elif cmd == "save_code":
+            self.run_in_background(self.agent.apply_code, msg.get("code") or "")
         elif cmd == "code_changed":
             self.agent.note_code_changed_by_user()
         elif cmd == "tweaks":
@@ -185,6 +197,19 @@ class Bridge:
                 clip = self.agent.add_audio(msg["path"], int(msg.get("scene") or 0), float(msg.get("offset") or 0))
                 emit({"type": "audio_added", "clip": clip})
             except AudioError as e:
+                emit({"type": "audio_failed", "error": str(e)})
+            emit(self.agent.tweaks())
+        elif cmd == "add_audio_data":
+            import base64
+            from .audio import AudioError
+            try:
+                raw = base64.b64decode(msg.get("b64") or "")
+                clip = self.agent.add_audio_bytes(
+                    raw, msg.get("name") or "Narráció.wav",
+                    int(msg.get("scene") or 0), float(msg.get("offset") or 0),
+                )
+                emit({"type": "audio_added", "clip": clip})
+            except (AudioError, ValueError) as e:
                 emit({"type": "audio_failed", "error": str(e)})
             emit(self.agent.tweaks())
         elif cmd == "add_overlay":

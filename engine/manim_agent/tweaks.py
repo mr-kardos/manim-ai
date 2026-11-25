@@ -21,12 +21,18 @@ COLOR_METHODS = {"set_color": 0, "set_fill": 0, "set_stroke": 0, "set_color_by_t
 NUMBER_KWARGS = {
     "font_size": ("betűméret", 1, 6, 200),
     "stroke_width": ("vonalvastagság", 0.5, 0, 40),
+    "stroke_opacity": ("vonal fedése", 0.05, 0, 1),
     "buff": ("távolság", 0.05, 0, 5),
     "radius": ("sugár", 0.05, 0.01, 10),
+    "width": ("szélesség", 0.1, 0.05, 20),
+    "height": ("magasság", 0.1, 0.05, 20),
+    "corner_radius": ("sarkok lekerekítése", 0.05, 0, 5),
+    "tip_length": ("nyílhegy hossza", 0.05, 0.05, 2),
     "fill_opacity": ("kitöltés fedése", 0.05, 0, 1),
     "opacity": ("fedés", 0.05, 0, 1),
 }
 SCALE = ("nagyítás", 0.05, 0.05, 10)
+OPACITY = ("fedés", 0.05, 0, 1)
 DURATION = (0.05, 0, 120)   # step, min, max (seconds)
 
 # Manim CE's named colours (manim.utils.color.manim_colors), so the editor can show them.
@@ -167,6 +173,73 @@ def _short(text: str, n: int = 60) -> str:
     return text if len(text) <= n else text[: n - 1] + "…"
 
 
+# Translates common English/snake_case variable tokens into plain Hungarian for readable labels.
+VAR_WORDS = {
+    "title": "Cím", "subtitle": "Alcím", "heading": "Fejléc", "header": "Fejléc", "footer": "Lábléc",
+    "caption": "Felirat", "cap": "Felirat", "text": "Szöveg", "txt": "Szöveg", "note": "Megjegyzés",
+    "label": "Címke", "lbl": "Címke", "labels": "Címkék", "lbls": "Címkék",
+    "eq": "Képlet", "eqn": "Képlet", "formula": "Képlet", "expr": "Kifejezés",
+    "result": "Eredmény", "ans": "Eredmény", "answer": "Eredmény", "solution": "Megoldás",
+    "summary": "Összegzés", "conclusion": "Összegzés", "recap": "Összegzés", "intro": "Bevezető",
+    "step": "Lépés", "proof": "Bizonyítás", "def": "Definíció", "theorem": "Tétel",
+    "axes": "Koordináta-rendszer", "ax": "Tengelyek", "axis": "Tengely", "plane": "Számsík", "grid": "Rács",
+    "graph": "Grafikon", "curve": "Görbe", "func": "Függvény", "fn": "Függvény", "plot": "Grafikon",
+    "tangent": "Érintő", "secant": "Szelő", "slope": "Meredekség", "deriv": "Derivált", "integral": "Integrál",
+    "area": "Terület", "rects": "Téglalapok", "riemann": "Riemann-összeg", "shade": "Kitöltés",
+    "dot": "Pont", "point": "Pont", "pt": "Pont", "pts": "Pontok", "origin": "Origó", "center": "Középpont",
+    "line": "Vonal", "seg": "Szakasz", "segment": "Szakasz", "dashed": "Szaggatott", "hline": "Vízszintes vonal",
+    "vline": "Függőleges vonal", "guide": "Segédvonal", "helper": "Segédvonal",
+    "arrow": "Nyíl", "arr": "Nyíl", "vec": "Vektor", "vector": "Vektor",
+    "circle": "Kör", "circ": "Kör", "arc": "Körív", "angle": "Szög", "ang": "Szög", "radius": "Sugár",
+    "square": "Négyzet", "sq": "Négyzet", "rect": "Téglalap", "box": "Keret", "frame": "Keret",
+    "tri": "Háromszög", "triangle": "Háromszög", "poly": "Sokszög", "polygon": "Sokszög",
+    "side": "Oldal", "base": "Alap", "height": "Magasság", "width": "Szélesség",
+    "hyp": "Átfogó", "hypotenuse": "Átfogó", "leg": "Befogó",
+    "brace": "Kapcsos zárójel", "group": "Csoport", "grp": "Csoport", "vg": "Csoport",
+    "highlight": "Kiemelés", "hl": "Kiemelés", "focus": "Kiemelés", "accent": "Kiemelés",
+    "main": "Fő", "primary": "Fő", "sec": "Másodlagos", "secondary": "Másodlagos",
+    "bg": "Háttér", "background": "Háttér", "color": "szín", "col": "szín",
+    "left": "bal", "right": "jobb", "top": "felső", "bottom": "alsó", "upper": "felső", "lower": "alsó",
+    "first": "1.", "second": "2.", "third": "3.", "final": "végső", "new": "új", "old": "régi",
+    "bar": "Oszlop", "bars": "Oszlopok", "table": "Táblázat", "matrix": "Mátrix", "num": "Szám", "val": "Érték",
+}
+EDGE_NAMES = {
+    "UP": "felső", "DOWN": "alsó", "LEFT": "bal", "RIGHT": "jobb",
+    "UL": "bal felső", "UR": "jobb felső", "DL": "bal alsó", "DR": "jobb alsó",
+}
+WRAPPER_CLASSES = {
+    "SurroundingRectangle": "Keret", "BackgroundRectangle": "Háttérsáv",
+    "Brace": "Kapcsos zárójel", "BraceLabel": "Kapcsos zárójel",
+    "Underline": "Aláhúzás", "Cross": "Áthúzás",
+}
+
+
+def _humanize_var(name: str) -> str:
+    """Turns 'tangent_line_2' or 'eqStep1' into a clean Hungarian label like 'Érintő vonal 2'."""
+    name = name.removeprefix("self.").strip("_")
+    if not name or re.fullmatch(r"[a-z]\d?", name):
+        return name
+    # split snake_case and camelCase
+    raw = re.sub(r"([a-z])([A-Z])", r"\1_\2", name)
+    raw = re.sub(r"([a-zA-Z])(\d+)", r"\1_\2", raw)
+    tokens = [t for t in raw.split("_") if t]
+    out: list[str] = []
+    for tok in tokens:
+        low = tok.lower()
+        if low in VAR_WORDS:
+            w = VAR_WORDS[low]
+            out.append(w.lower() if out and w[0].isupper() and not w.endswith(".") else w)
+        elif tok.isdigit():
+            if out:
+                out[-1] = f"{out[-1]} {tok}"
+            else:
+                out.append(f"{tok}.")
+        else:
+            out.append(tok)
+    res = " ".join(out).strip()
+    return res[:1].upper() + res[1:] if res else name
+
+
 class _Extractor:
     def __init__(self, code: str):
         self.code = code
@@ -177,10 +250,40 @@ class _Extractor:
             for child in ast.iter_child_nodes(node):
                 self.parents[child] = node
         self.items: list[dict] = []
+        self._comments: dict[int, str] = {}
+        for i, raw in enumerate(self.src.lines, 1):
+            m = re.search(r"#\s*(.+)$", raw)
+            if m:
+                txt = m.group(1).strip(" -–—=#")
+                if len(txt) >= 3 and not txt.startswith(("noqa", "type:", "pylint")):
+                    self._comments[i] = _short(txt, 46)
+        self._sections: list[tuple[int, str]] = []
+        self._var_uses_desc: dict[str, list[str]] = {}
+        self._last_play_by_line: dict[int, str] = {}
 
     def seg(self, node: ast.AST) -> str:
         a, b = self.src.span(node)
         return self.code[a:b]
+
+    def section_at(self, line: int) -> str:
+        name = ""
+        for ln, sec in self._sections:
+            if ln <= line:
+                name = sec
+            else:
+                break
+        return name
+
+    def comment_for(self, line: int) -> str:
+        if line in self._comments:
+            return self._comments[line]
+        # Only use an immediately preceding comment line if it is a standalone comment
+        for prev in (line - 1, line - 2):
+            if prev >= 1 and prev in self._comments and self.src.lines[prev - 1].lstrip().startswith("#"):
+                return self._comments[prev]
+            if prev >= 1 and self.src.lines[prev - 1].strip():
+                break
+        return ""
 
     def owner(self, node: ast.AST) -> str:
         """The variable the expression ends up in (`title = Text(...)...`), or the statement itself."""
@@ -199,6 +302,9 @@ class _Extractor:
             end: int | None = None, group: str | None = None, **extra) -> None:
         if start is None:
             start, end = self.src.span(node)
+        sec = self.section_at(node.lineno)
+        if sec and "section" not in extra:
+            extra["section"] = sec
         self.items.append({
             "id": f"{kind}:{node.lineno}:{node.col_offset}:{len(self.items)}",
             "kind": kind, "line": node.lineno, "label": label, "context": self.owner(node),
@@ -207,6 +313,7 @@ class _Extractor:
     def run(self) -> list[dict]:
         self.assigns: dict[str, list[tuple[int, ast.AST]]] = {}
         self.loads: dict[str, int] = {}
+        play_wait_calls: list[tuple[int, str, ast.Call]] = []
         for node in ast.walk(self.tree):
             if isinstance(node, (ast.Assign, ast.AnnAssign)) and node.value is not None:
                 for target in (node.targets if isinstance(node, ast.Assign) else [node.target]):
@@ -215,6 +322,32 @@ class _Extractor:
                         self.assigns.setdefault(key, []).append((node.lineno, node.value))
             elif isinstance(node, ast.Name) and isinstance(node.ctx, ast.Load):
                 self.loads[node.id] = self.loads.get(node.id, 0) + 1
+            elif isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute):
+                attr = node.func.attr
+                if attr == "next_section" and node.args and isinstance(node.args[0], ast.Constant) and isinstance(node.args[0].value, str):
+                    self._sections.append((node.lineno, _short(node.args[0].value, 44)))
+                elif attr in ("play", "wait"):
+                    play_wait_calls.append((node.lineno, attr, node))
+        self._sections.sort(key=lambda x: x[0])
+        play_wait_calls.sort(key=lambda x: x[0])
+        last_play = ""
+        for ln, attr, node in play_wait_calls:
+            if attr == "play":
+                desc = _short("; ".join(filter(None, (self.animation(a) for a in node.args))), 64)
+                if desc:
+                    last_play = desc
+            elif attr == "wait" and last_play:
+                self._last_play_by_line[ln] = last_play
+        # Track what objects reference each top-level/color variable for clearer variable labels
+        for node in ast.walk(self.tree):
+            if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Load) and node.id in self.assigns:
+                p = self.parents.get(node)
+                if isinstance(p, ast.keyword) and p.arg in COLOR_KWARGS:
+                    parent_call = self.parents.get(p)
+                    if isinstance(parent_call, ast.Call):
+                        d = self.describe(parent_call, node.lineno)
+                        if d and d not in self._var_uses_desc.setdefault(node.id, []):
+                            self._var_uses_desc[node.id].append(d)
         for node in ast.walk(self.tree):
             if isinstance(node, ast.Call):
                 self.call(node)
@@ -236,9 +369,25 @@ class _Extractor:
         before = [v for ln, v in found if ln <= line]
         return (before[-1] if before else found[0][1]) if found else None
 
+    def _edge_hint(self, node: ast.AST) -> str:
+        """If node is wrapped in .to_edge(UP) / .to_corner(UL), returns 'Felső' / 'Bal felső' etc."""
+        n = node
+        for _ in range(5):
+            p = self.parents.get(n)
+            if isinstance(p, ast.Attribute) and p.attr in ("to_edge", "to_corner"):
+                call = self.parents.get(p)
+                if isinstance(call, ast.Call) and call.args and isinstance(call.args[0], ast.Name):
+                    e = EDGE_NAMES.get(call.args[0].id)
+                    if e:
+                        return e
+            if p is None or isinstance(p, ast.stmt):
+                break
+            n = p
+        return ""
+
     def describe(self, node: ast.AST, line: int | None = None, depth: int = 0) -> str:
-        """Hungarian name of the object an expression stands for, e.g. 'Kör (circle)',
-        'Cím: „A derivált”', '1. része ennek: Képlet: „a^2+b^2”'. Empty when unknown."""
+        """Hungarian name of the object an expression stands for, e.g. 'Kör – Érintő',
+        'Cím: „A derivált”', 'Keret → Képlet: „a^2+b^2”'. Empty when unknown."""
         if depth > 6 or node is None:
             return ""
         line = line or getattr(node, "lineno", 0)
@@ -246,8 +395,15 @@ class _Extractor:
         if key:
             value = self.assigned(key, line)
             inner = self.describe(value, line, depth + 1) if value is not None else ""
-            var = key.removeprefix("self.")
-            return f"{inner} ({var})" if inner and var.lower() not in inner.lower() else (inner or var)
+            hvar = _humanize_var(key)
+            if inner:
+                if hvar and hvar.lower() not in inner.lower() and len(hvar) > 1:
+                    # Avoid redundant "Képlet: „x” (Képlet)" when humanized var is same generic word
+                    first_word = inner.split(":")[0].split("–")[0].strip().lower()
+                    if hvar.lower() != first_word:
+                        return f"{inner} ({hvar})"
+                return inner
+            return hvar or key.removeprefix("self.")
         if isinstance(node, ast.Subscript):
             base = self.describe(node.value, line, depth + 1)
             idx = _number(node.slice)
@@ -255,6 +411,17 @@ class _Extractor:
             return f"{base} – {part}" if base else ""
         if isinstance(node, ast.Call):
             name = _call_name(node)
+            if name in WRAPPER_CLASSES:
+                wlabel = WRAPPER_CLASSES[name]
+                target = self.describe(node.args[0], line, depth + 1) if node.args else ""
+                return f"{wlabel} → {target}" if target else wlabel
+            if name in ("VGroup", "Group") and node.args:
+                kids = [self.describe(a, line, depth + 1) for a in node.args[:2] if not isinstance(a, ast.Starred)]
+                kids = [k for k in kids if k]
+                if kids:
+                    more = ", …" if len(node.args) > 2 else ""
+                    return f"Csoport ({', '.join(kids)}{more})"
+                return "Csoport"
             if name in OBJECT_NAMES:
                 label = OBJECT_NAMES[name]
                 if label is None:   # .copy()
@@ -262,7 +429,7 @@ class _Extractor:
                 if name in TEXT_CLASSES or name in FORMULA_CLASSES:
                     text = "".join(a.value for a in node.args if isinstance(a, ast.Constant) and isinstance(a.value, str))
                     if text.strip():
-                        return f"{label}: „{_short(text, 34)}”"
+                        return f"{label}: „{_short(text, 38)}”"
                 if name in ("plot", "FunctionGraph") and node.args and isinstance(node.args[0], ast.Lambda):
                     return f"{label}: {_short(self.seg(node.args[0].body), 30)}"
                 return label
@@ -273,7 +440,7 @@ class _Extractor:
         return ""
 
     def holder(self, node: ast.AST) -> tuple[str, str]:
-        """For a value inside a call: (what it sets, which object), e.g. ("kitöltés", "Kör (circle)")."""
+        """For a value inside a call: (what it sets, which object), e.g. ('kitöltés', 'Kör (Érintő)')."""
         child, parent = node, self.parents.get(node)
         prop = ""
         while parent is not None and not isinstance(parent, ast.stmt):
@@ -284,27 +451,51 @@ class _Extractor:
             if isinstance(parent, ast.Call) and _call_name(parent) not in COLOR_HOLDERS:
                 name = _call_name(parent)
                 if isinstance(parent.func, ast.Attribute) and name in COLOR_METHODS | {"scale": 0, "set_opacity": 0}:
-                    prop = prop or {"set_fill": "kitöltés", "set_stroke": "vonal", "scale": "nagyítás"}.get(name, "szín")
+                    prop = prop or {"set_fill": "kitöltés", "set_stroke": "vonal", "scale": "nagyítás",
+                                    "set_opacity": "fedés"}.get(name, "szín")
                     if name == "set_color_by_tex" and parent.args and isinstance(parent.args[0], ast.Constant):
                         prop = f"„{_short(str(parent.args[0].value), 16)}” színe"
                     return prop, self.describe(parent.func.value)
+                # Layout positioning methods: clarify what buff= actually spaces apart
+                if isinstance(parent.func, ast.Attribute) and prop == "távolság":
+                    if name == "next_to" and parent.args:
+                        ref = self.describe(parent.args[0], parent.lineno)
+                        prop = f"távolság ettől: {ref}" if ref else "távolság a szomszédtól"
+                    elif name == "to_edge":
+                        edge = EDGE_NAMES.get(parent.args[0].id, "") if parent.args and isinstance(parent.args[0], ast.Name) else ""
+                        prop = f"{edge} margó" if edge else "margó a szélétől"
+                    elif name == "to_corner":
+                        prop = "sarokmargó"
+                    elif name == "arrange":
+                        prop = "elemek közötti térköz"
                 if name in ("interpolate_color", "average_color"):
                     prop = prop or "színkeverék"
                     child, parent = parent, self.parents.get(parent)
                     continue
                 obj, own = self.describe(parent), self.owner(parent)
-                if own and re.fullmatch(r"[\w.]+", own) and own.removeprefix("self.") not in obj:
-                    obj = f"{obj} ({own.removeprefix('self.')})" if obj else own.removeprefix("self.")
+                if own and re.fullmatch(r"[\w.]+", own):
+                    hvar = _humanize_var(own)
+                    if hvar and hvar.lower() not in obj.lower():
+                        first_word = obj.split(":")[0].split("–")[0].strip().lower() if obj else ""
+                        if hvar.lower() != first_word:
+                            obj = f"{obj} ({hvar})" if obj else hvar
+                if not obj:
+                    obj = self.comment_for(parent.lineno)
                 return prop, obj
             child, parent = parent, self.parents.get(parent)
         if isinstance(parent, (ast.Assign, ast.AnnAssign)):
             target = parent.targets[0] if isinstance(parent, ast.Assign) else parent.target
             key = self.key(target)
             if key:
-                uses = self.loads.get(key.removeprefix("self."), 0) if not key.startswith("self.") else 0
-                return prop or "színváltozó", f"„{key.removeprefix('self.')}” szín" + \
-                    (f" – {uses} helyen használva" if uses > 1 else "")
-        return prop, ""
+                raw_var = key.removeprefix("self.")
+                hvar = _humanize_var(key)
+                uses = self.loads.get(raw_var, 0) if not key.startswith("self.") else 0
+                used_by = self._var_uses_desc.get(raw_var) or []
+                if used_by:
+                    who = ", ".join(used_by[:2]) + ("…" if len(used_by) > 2 else "")
+                    return prop or "színváltozó", f"{hvar} – használja: {who}"
+                return prop or "színváltozó", f"{hvar}" + (f" ({uses} helyen használva)" if uses > 1 else "")
+        return prop, self.comment_for(getattr(node, "lineno", 0))
 
     def color(self, node: ast.AST) -> None:
         """Any colour written in the code: color=BLUE, set_fill(RED), MAIN = ManimColor("#58C4DD"),
@@ -339,7 +530,18 @@ class _Extractor:
             kind = "text" if name in TEXT_CLASSES else "formula"
             label = TEXT_CLASSES.get(name) or FORMULA_CLASSES[name]
             owner = self.owner(node)
-            obj = label + (f" ({owner})" if owner and re.fullmatch(r"[\w.]+", owner) else "")
+            role = _humanize_var(owner) if owner and re.fullmatch(r"[\w.]+", owner) else ""
+            edge = self._edge_hint(node)
+            comment = self.comment_for(node.lineno)
+            # Pick the most informative non-redundant object name for the user
+            if role and role.lower() != label.lower():
+                obj = f"{role}" if label.lower() in role.lower() else f"{role} ({label.lower()})"
+            elif edge:
+                obj = f"{edge.capitalize()} {label.lower()}"
+            elif comment:
+                obj = f"{comment} ({label.lower()})"
+            else:
+                obj = label
             for i, a in enumerate(strings):
                 part = f" ({i + 1}/{len(strings)}. rész)" if len(strings) > 1 and kind == "formula" else ""
                 self.add(kind, a, a.value, label + part, fmt="tex" if kind == "formula" else "str",
@@ -348,11 +550,16 @@ class _Extractor:
         # sizes
         for kw in node.keywords:
             if kw.arg in NUMBER_KWARGS and _number(kw.value) is not None:
-                label, step, lo, hi = NUMBER_KWARGS[kw.arg]
-                self.add("number", kw.value, _number(kw.value), label, fmt="num", step=step, min=lo, max=hi,
-                         object=self.holder(kw.value)[1])
+                base_label, step, lo, hi = NUMBER_KWARGS[kw.arg]
+                prop, obj = self.holder(kw.value)
+                self.add("number", kw.value, _number(kw.value), prop or base_label, fmt="num", step=step, min=lo, max=hi,
+                         object=obj)
         if method and name == "scale" and node.args and _number(node.args[0]) is not None:
             label, step, lo, hi = SCALE
+            self.add("number", node.args[0], _number(node.args[0]), label, fmt="num", step=step, min=lo, max=hi,
+                     object=self.describe(node.func.value))
+        if method and name == "set_opacity" and node.args and _number(node.args[0]) is not None:
+            label, step, lo, hi = OPACITY
             self.add("number", node.args[0], _number(node.args[0]), label, fmt="num", step=step, min=lo, max=hi,
                      object=self.describe(node.func.value))
 
@@ -366,8 +573,13 @@ class _Extractor:
         if name == "play":
             label = _short(", ".join(self.seg(a) for a in node.args), 70) or "animáció"
             obj = _short("; ".join(filter(None, (self.animation(a) for a in node.args))), 90)
+            if not obj:
+                obj = self.comment_for(node.lineno) or "Animációs lépés"
         else:
-            label, obj = "várakozás", "Szünet"
+            prev = self._last_play_by_line.get(node.lineno)
+            cmt = self.comment_for(node.lineno)
+            label = "kivárás"
+            obj = f"Szünet ezután: {prev}" if prev else (f"Szünet – {cmt}" if cmt else "Szünet")
         literal = next((kw.value for kw in node.keywords if kw.arg == key), None)
         if literal is None and name == "wait" and node.args:
             literal = node.args[0]

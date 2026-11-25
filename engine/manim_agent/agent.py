@@ -253,6 +253,16 @@ class Agent:
         self.project.plan = plan
         return clip
 
+    def add_audio_bytes(self, raw: bytes, name: str = "Narráció.wav", scene: int = 0, offset: float = 0.0) -> dict:
+        """Saves in-app recorded microphone narration into the project and places it on the timeline."""
+        info = audio.import_bytes(self.project.audio_dir, raw, name)
+        clip = {"id": info["file"], "file": info["file"], "name": info["name"], "scene": scene,
+                "offset": offset, "duration": info["duration"], "gain": 1}
+        plan = self.project.plan
+        plan["clips"].append(clip)
+        self.project.plan = plan
+        return clip
+
     def add_overlay(self, path: str, scene: int = 0, offset: float = 0.0) -> dict:
         """Copies a video onto the overlay track; its sound goes onto the audio track, linked to it."""
         info = audio.import_video(self.project.overlay_dir, path)
@@ -392,6 +402,47 @@ class Agent:
         self.emit({"type": "manual_done", "changed": True, "version": version})
         self.emit(self.tweaks())
 
+    def apply_code(self, code: str) -> None:
+        """Validates, writes, and locally renders user-edited scene.py without calling Claude."""
+        import ast
+        self._cancel.clear()
+        old_code = self.project.read_code()
+        if code == old_code:
+            self.emit({"type": "code_saved", "changed": False})
+            return
+        try:
+            ast.parse(code)
+        except SyntaxError as e:
+            self.emit({"type": "code_failed", "error": f"Szintaktikai hiba a(z) {e.lineno}. sorban: {e.msg}",
+                       "line": e.lineno})
+            return
+        check = check_code(code)
+        if not check.ok:
+            self.emit({"type": "code_failed", "error": "A kód nem ment át a biztonsági ellenőrzésen:\n" + check.message()})
+            return
+
+        self.project.write_code(code)
+        self.emit({"type": "render_start", "quality": cfg.PREVIEW_QUALITY, "manual": True})
+        res = self._render(on_start=self._render_started)
+        self._proc = None
+        if self._cancel.is_set() or not res.ok:
+            self.project.write_code(old_code)
+            if self._cancel.is_set():
+                self.emit({"type": "cancelled"})
+            else:
+                report = res.error_report(15) if res.error else "ismeretlen hiba"
+                self.emit({"type": "code_failed", "error": report})
+            return
+
+        version = self.project.save_version(res.video, res.timeline, res.sections)
+        duration = sum(e["duration"] for e in res.timeline) or sample_frames(res.video, fractions=())[1]
+        self.emit({"type": "render_done", "version": version, "seconds": round(res.seconds, 1),
+                   "duration": round(duration, 1), "video": str(self.project.version_video(version)),
+                   "manual": True})
+        self.note_code_changed_by_user()
+        self.emit({"type": "code_saved", "changed": True, "version": version, "code": code})
+        self.emit(self.tweaks())
+
     def set_mode(self, mode: str) -> None:
         if mode == self.project.mode:
             return
@@ -492,7 +543,8 @@ class Agent:
             else:
                 shutil.copy2(res.video, dest)
             self.emit({"type": "export_done", "video": str(dest), "seconds": round(res.seconds, 1),
-                       "audio": bool(clips)})
+                       "audio": bool(clips), "overlays": bool(overlays),
+                       "exports": self.project.exports_list()})
         else:
             self.emit({"type": "error", "message": "Final render failed:\n" + res.error_report(30)})
 
