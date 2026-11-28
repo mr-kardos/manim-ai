@@ -38,6 +38,8 @@ pub fn run() {
             agent::agent_stop,
             keys::set_api_key,
             keys::has_api_key,
+            keys::key_kind,
+            keys::get_invite_code,
             keys::delete_api_key,
             copy_file,
             write_binary_file,

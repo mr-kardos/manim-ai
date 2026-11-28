@@ -23,6 +23,25 @@ pub fn has_api_key() -> bool {
     get_key().is_some()
 }
 
+/// Invite codes for the shared-key proxy (proxy/) start with this; anything else is an Anthropic key.
+pub const INVITE_PREFIX: &str = "mai_";
+
+/// "invite", "own" or "none" – the window shows the right labels without seeing the secret.
+#[tauri::command]
+pub fn key_kind() -> &'static str {
+    match get_key() {
+        Some(k) if k.starts_with(INVITE_PREFIX) => "invite",
+        Some(_) => "own",
+        None => "none",
+    }
+}
+
+/// The stored invite code (for the budget readout in Settings). Never returns a real API key.
+#[tauri::command]
+pub fn get_invite_code() -> Option<String> {
+    get_key().filter(|k| k.starts_with(INVITE_PREFIX))
+}
+
 #[tauri::command]
 pub fn delete_api_key() -> Result<(), String> {
     match entry()?.delete_credential() {

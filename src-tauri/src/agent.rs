@@ -32,10 +32,18 @@ impl AgentProc {
 
 /// (Re)starts the engine and returns its process id; events of an older engine
 /// can be told apart by their `pid`. Errors: "no_api_key", "env_not_ready" or a message.
+/// `proxy_url` is the shared-key proxy, used only when the stored secret is an invite code.
 #[tauri::command]
-pub fn agent_start(app: AppHandle, state: State<AgentProc>, model: Option<String>) -> Result<u32, String> {
+pub fn agent_start(app: AppHandle, state: State<AgentProc>, model: Option<String>,
+                   proxy_url: Option<String>) -> Result<u32, String> {
     state.stop();
     let key = keys::get_key().ok_or("no_api_key")?;
+    let base_url = if key.starts_with(keys::INVITE_PREFIX) {
+        Some(proxy_url.filter(|u| u.starts_with("https://") || u.starts_with("http://127.0.0.1"))
+            .ok_or("Nincs beállítva a közös szerver címe (PROXY_URL).")?)
+    } else {
+        None
+    };
     let info = setup::read_env().ok_or("env_not_ready")?;
     let python = paths::venv_python();
     if !python.exists() {
@@ -44,9 +52,14 @@ pub fn agent_start(app: AppHandle, state: State<AgentProc>, model: Option<String
     let mut cmd = paths::python_command(&app, &python, info.tex_bin.as_deref());
     cmd.args(["-m", "manim_agent.bridge"])
         .env("ANTHROPIC_API_KEY", key)
+        .env_remove("ANTHROPIC_AUTH_TOKEN")
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
+    match base_url {
+        Some(u) => cmd.env("ANTHROPIC_BASE_URL", u.trim_end_matches('/')),
+        None => cmd.env_remove("ANTHROPIC_BASE_URL"),
+    };
     if let Some(m) = model.filter(|m| !m.is_empty()) {
         cmd.env("MANIM_AGENT_MODEL", m);
     }

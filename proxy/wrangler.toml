@@ -1,0 +1,16 @@
+name = "manim-ai-proxy"
+main = "src/index.js"
+compatibility_date = "2025-06-01"
+workers_dev = true
+
+[vars]
+RATE_PER_MIN = "20"     # requests per user per minute
+
+[[d1_databases]]
+binding = "DB"
+database_name = "manim-ai-proxy"
+# Paste the id printed by `npx wrangler d1 create manim-ai-proxy` here.
+database_id = "00000000-0000-0000-0000-000000000000"
+
+[observability]
+enabled = true

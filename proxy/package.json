@@ -1,0 +1,15 @@
+{
+  "name": "manim-ai-proxy",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "wrangler dev",
+    "deploy": "wrangler deploy",
+    "db:init": "wrangler d1 execute manim-ai-proxy --remote --file schema.sql",
+    "db:init:local": "wrangler d1 execute manim-ai-proxy --local --file schema.sql",
+    "admin": "node admin.mjs"
+  },
+  "devDependencies": {
+    "wrangler": "^4.0.0"
+  }
+}

@@ -40,7 +40,8 @@ cancelled, error, turn_done, manual_done, manual_failed, tweaks), plus:
   {"type": "ready"}, {"type": "busy", "busy": bool},
   {"type": "projects", "items": [...]}, {"type": "opened", ...}, {"type": "code", ...}
 
-The API key comes from ANTHROPIC_API_KEY, set by the app from the OS keychain.
+The API key comes from ANTHROPIC_API_KEY, set by the app from the OS keychain. With an invite code
+(`mai_…`) the app also sets ANTHROPIC_BASE_URL to the shared-key proxy (proxy/); the SDK reads both.
 """
 from __future__ import annotations
 

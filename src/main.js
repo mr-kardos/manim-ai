@@ -20,6 +20,10 @@ const LS_MODEL = 'manimai.model', LS_LAST = 'manimai.lastProject', LS_ASPECT = '
       LS_PANELS = 'manimai.panels', LS_PREVIEW_H = 'manimai.previewH', LS_QUALITY = 'manimai.quality';
 
 const MODELS = { 'claude-sonnet-5-5': 'Claude Sonnet 5.5', 'claude-opus-5-5': 'Claude Opus 5.5' };
+// Shared-key proxy (proxy/README.md). Invite codes (`mai_…`) go through it; own API keys go straight
+// to Anthropic. Set this to the URL `npm run deploy` printed (no trailing slash).
+const PROXY_URL = '';
+const INVITE_PREFIX = 'mai_';
 const ASPECT_RATIO_NUM = { '16:9': [16, 9], '9:16': [9, 16], '1:1': [1, 1], '4:3': [4, 3] };
 const QUALITY_SHORT = { m: 720, h: 1080, p: 1440, k: 2160 };
 const PLAY_RATES = [0.5, 1, 1.5, 2];
@@ -260,7 +264,25 @@ async function afterEnv() {
   });
 }
 
+const fmtLimit = x => x == null ? 'korlátlan' : '$' + Number(x).toFixed(2).replace('.', ',');
+
+/** The invite code's owner and remaining budget from the proxy: {info} or {problem}. */
+async function inviteInfo(code) {
+  if (!PROXY_URL) return { problem: 'Ebben a verzióban nincs beállítva a közös szerver, ezért a meghívókód nem használható.' };
+  const r = await fetch(PROXY_URL + '/v1/me', { headers: { 'x-api-key': code } }).catch(() => null);
+  if (!r) return { problem: 'Nem érem el a közös szervert. Van internetkapcsolat?' };
+  if (r.status === 401) return { problem: 'Ez a meghívókód nem érvényes. Másold be újra pontosan.' };
+  if (r.status === 403) return { problem: 'Ezt a meghívókódot letiltották.' };
+  if (!r.ok) return { problem: `A közös szerver hibát jelzett (${r.status}). Próbáld újra később.` };
+  return { info: await r.json() };
+}
+
+function budgetText(i) {
+  return `Mai keret: ${fmtLimit(i.today_usd)} / ${fmtLimit(i.daily_usd)}, havi: ${fmtLimit(i.month_usd)} / ${fmtLimit(i.monthly_usd)}.`;
+}
+
 async function verifyKey(key) {
+  if (key.startsWith(INVITE_PREFIX)) return (await inviteInfo(key)).problem || null;
   const r = await fetch('https://api.anthropic.com/v1/models?limit=1', {
     headers: { 'x-api-key': key, 'anthropic-version': '2023-06-01', 'anthropic-dangerous-direct-browser-access': 'true' },
   }).catch(() => null);
@@ -273,11 +295,15 @@ async function verifyKey(key) {
 async function saveKey(input, statusEl) {
   const key = input.value.trim();
   if (!key) return false;
-  statusEl.classList.remove('err'); statusEl.textContent = 'Kulcs ellenőrzése…';
-  const problem = await verifyKey(key);
+  const invite = key.startsWith(INVITE_PREFIX);
+  statusEl.classList.remove('err'); statusEl.textContent = invite ? 'Meghívókód ellenőrzése…' : 'Kulcs ellenőrzése…';
+  let problem, info;
+  if (invite) ({ problem, info } = await inviteInfo(key));
+  else problem = await verifyKey(key);
   if (problem) { statusEl.classList.add('err'); statusEl.textContent = problem; return false; }
   await invoke('set_api_key', { key });
-  input.value = ''; statusEl.textContent = 'Elmentve.';
+  input.value = '';
+  statusEl.textContent = info ? `Elmentve. Szia, ${info.name}! ${budgetText(info)}` : 'Elmentve.';
   return true;
 }
 
@@ -285,7 +311,7 @@ async function saveKey(input, statusEl) {
 async function startEngine() {
   syncModelUI();
   try {
-    state.pid = await invoke('agent_start', { model: state.model });
+    state.pid = await invoke('agent_start', { model: state.model, proxyUrl: PROXY_URL || null });
   } catch (e) {
     if (e === 'no_api_key') return afterEnv();
     if (e === 'env_not_ready') { showSetup(); return; }
@@ -472,7 +498,10 @@ function onError(message) {
   working(null); endBubble(); clearLive();
   const m = String(message);
   state.logHasError = true; updateDockBadges();
-  if (/authentication|401|invalid x-api-key/i.test(m)) activity('Az API-kulcs nem működik.', 'err', 'Beállítások', openSettings);
+  // the shared-key proxy's own errors carry a Hungarian message after a [manimai:code] tag
+  const proxy = m.match(/\[manimai:(\w+)\]\s*([^'"\n}]+)/);
+  if (proxy) activity(proxy[2].trim(), 'err', ...(proxy[1] === 'bad_code' || proxy[1] === 'revoked' ? ['Beállítások', openSettings] : []));
+  else if (/authentication|401|invalid x-api-key/i.test(m)) activity('Az API-kulcs nem működik.', 'err', 'Beállítások', openSettings);
   else if (/credit balance|billing/i.test(m)) activity('Elfogyott az API-egyenleg. Tölts fel a console.anthropic.com oldalon.', 'err');
   else if (/overloaded|529|rate.?limit|429/i.test(m)) activity('Az API most túlterhelt. Próbáld újra egy perc múlva.', 'err');
   else activity(m.split('\n')[0], 'err');
@@ -1971,7 +2000,16 @@ edHistButtons();
 /* ------------------------------------------------------------------ settings & dialogs */
 async function openSettings() {
   syncModelUI();
-  $('#settingsStatus').textContent = '';
+  const status = $('#settingsStatus');
+  status.classList.remove('err'); status.textContent = '';
+  invoke('key_kind').then(async kind => {
+    if (kind === 'own') status.textContent = 'Saját Anthropic API-kulcsot használsz.';
+    if (kind !== 'invite') return;
+    status.textContent = 'Meghívókóddal használod a közös fiókot.';
+    const code = await invoke('get_invite_code').catch(() => null);
+    const { info } = code ? await inviteInfo(code) : {};
+    if (info) status.textContent = `Meghívókóddal használod a közös fiókot (${info.name}). ${budgetText(info)}`;
+  });
   send({ cmd: 'get_style' });
   state.env = await invoke('env_status');
   $('#projectsDir').textContent = state.env.projects_dir;

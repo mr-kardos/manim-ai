@@ -162,7 +162,20 @@ Models: `claude-sonnet-5-5` (default), `claude-opus-5-5`. Manim pinned to 0.22.1
   cache read $0.20).
 - Detailed live progress: phase, formula being compiled, animation n/total + %, stall warnings.
 
+- Shared account for peers: `proxy/` is a free Cloudflare Worker (README there) that holds the real
+  Anthropic key as a secret. Peers paste an invite code (`mai_…`, made with `node proxy/admin.mjs add`)
+  instead of an API key; it is stored in the same keychain entry. When the stored secret starts with
+  `mai_`, agent.rs sets ANTHROPIC_BASE_URL to `PROXY_URL` (top of src/main.js, empty = disabled) and
+  the SDK talks to the proxy. The proxy allows only streamed /v1/messages with the app's models,
+  max_tokens ≤ 32000, exactly write_scene/edit_scene and an approved system-prompt hash; it enforces
+  per-user daily/monthly USD limits (Hungarian days), a per-minute limit and revocation, and meters
+  cost from the stream. Its errors carry `[manimai:code] <Hungarian message>`, shown as is by onError.
+  Keep its PRICES / MAX_TOKENS / tool names in sync with config.py and agent.py.
+
 ## Hard-won lessons (do not regress)
+
+- **anthropic SDK 2.x sends the API key as `Authorization: Bearer`, not `x-api-key`.** The proxy
+  accepts both; anything else that checks keys must too.
 
 - **Windows stdin freeze:** every subprocess the engine starts must get `stdin=subprocess.DEVNULL`.
   Inheriting the bridge's stdin pipe (which the bridge is blocked reading) freezes the child at Python
@@ -190,6 +203,8 @@ Models: `claude-sonnet-5-5` (default), `claude-opus-5-5`. Manim pinned to 0.22.1
 3. Push, then run the workflow: `gh workflow run "Build installers"` (Actions tab → Run workflow).
    It publishes a prerelease tagged `v<version>`.
 4. A changed version makes installed apps refresh the engine and re-check LaTeX on next start.
+5. If `system_prompt.md` changed: `cd proxy && node admin.mjs allow-prompt` (otherwise invite-code
+   users of the new version are refused). Keep the old hashes so older installs keep working.
 - Krisz wants packages/zips named by version, e.g. `manim-ai-v0.1.8.zip`.
 - Installers are unsigned (SmartScreen / Gatekeeper warnings, same as Doksi).
 
