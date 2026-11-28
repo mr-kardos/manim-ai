@@ -6,6 +6,7 @@ with plain dicts, so the CLI and the Tauri bridge both just forward events.
 from __future__ import annotations
 
 import copy
+import json
 import shutil
 from pathlib import Path
 import threading
@@ -33,10 +34,12 @@ TOOLS = [
             "Use only for the first version, or when the user asks to start over. "
             "To fix errors or make changes, use edit_scene: rewriting the whole file is slow and costly."
         ),
+        "strict": True,   # the API guarantees the input matches the schema
         "input_schema": {
             "type": "object",
             "properties": {"code": {"type": "string", "description": "Complete Python source defining MainScene."}},
             "required": ["code"],
+            "additionalProperties": False,
         },
     },
     {
@@ -46,6 +49,9 @@ TOOLS = [
             "Each old_str must appear exactly once in the current code. Edits apply in order. "
             "Prefer this over write_scene for changes, so unchanged parts stay identical."
         ),
+        # strict: the edits always arrive as a real array of {old_str, new_str} objects. Without it
+        # the model once sent the whole array as one garbled string, four times in a row.
+        "strict": True,
         "input_schema": {
             "type": "object",
             "properties": {
@@ -55,11 +61,12 @@ TOOLS = [
                         "type": "object",
                         "properties": {"old_str": {"type": "string"}, "new_str": {"type": "string"}},
                         "required": ["old_str", "new_str"],
+                        "additionalProperties": False,
                     },
-                    "minItems": 1,
                 }
             },
             "required": ["edits"],
+            "additionalProperties": False,
         },
     },
 ]
@@ -98,6 +105,7 @@ class Agent:
 
         failures = 0
         nudges = 0
+        empty_retry = False
         self._open_problems = []
         self.turn_cost = 0.0
         self._cancel.clear()
@@ -106,10 +114,29 @@ class Agent:
                 self._check_cancel()
                 force_text = failures >= cfg.MAX_CONSECUTIVE_FAILURES or step == cfg.MAX_STEPS_PER_TURN - 1
                 msg = self._call_model(force_text)
-                content = _serialize(msg.content) or [{"type": "text", "text": "(no reply)"}]
+                serialized = _serialize(msg.content)
+                content = serialized or [{"type": "text", "text": "(no reply)"}]
                 self.messages.append({"role": "assistant", "content": content})
 
+                if msg.stop_reason == "refusal":
+                    self.emit({"type": "error", "message": "A modell ezt a kérést elutasította. "
+                               "Fogalmazd át, vagy próbáld a másik modellel (Beállítások)."})
+                    break
+
                 tool_uses = [b for b in content if b["type"] == "tool_use"]
+                if not serialized:
+                    # nothing for the user (no text, no tool call): never end the turn silently
+                    if not empty_retry and step < cfg.MAX_STEPS_PER_TURN - 1:
+                        empty_retry = True
+                        self.messages.append({"role": "user", "content": [{"type": "text", "text": (
+                            "[App] Your last reply was empty: the user saw nothing. Reply to the user now, "
+                            "in Hungarian. If your edits kept failing, say briefly what went wrong and what "
+                            "you would change, so they can ask you to continue.")}]})
+                        continue
+                    self.emit({"type": "error", "message": (
+                        "A modell nem adott választ, ezért nem készült új változat. Az előző előnézet "
+                        "megmaradt; írd meg újra a kérést (pl. „javítsd a hibákat”), és folytatja.")})
+                    break
                 if not tool_uses:
                     # the model answered although the latest preview still has layout problems
                     # (overlapping labels, a line through a label, an angle mark on the outside):
@@ -615,17 +642,21 @@ class Agent:
             if name == "write_scene":
                 code = args["code"]
             elif name == "edit_scene":
-                code = _apply_edits(self.project.read_code(), args["edits"])
+                code = _apply_edits(self.project.read_code(), _parse_edits(args.get("edits")))
             else:
                 raise ToolError(f"Unknown tool {name}")
             check = check_code(code)
             if not check.ok:
                 raise ToolError("The code was rejected by the safety check and NOT saved:\n" + check.message())
         except ToolError as e:
-            self.emit({"type": "render_failed", "error": str(e).splitlines()[0]})
+            shown = ("Hibás szerkesztési lépés a modelltől – újrapróbálja." if EDITS_FORMAT in str(e)
+                     else str(e).splitlines()[0])
+            self.emit({"type": "render_failed", "error": shown})
             return False, _error_result(tu["id"], str(e) + self._budget_note(failures + 1))
         except (KeyError, TypeError) as e:
-            return False, _error_result(tu["id"], f"Malformed tool input: {e}")
+            self.emit({"type": "render_failed", "error": "Hibás eszközhívás a modelltől – újrapróbálja."})
+            return False, _error_result(tu["id"], f"Malformed tool input ({e}). " + EDITS_FORMAT
+                                        + self._budget_note(failures + 1))
 
         self.project.write_code(code)
         self.emit({"type": "render_start", "quality": cfg.PREVIEW_QUALITY})
@@ -685,6 +716,29 @@ class Agent:
             if pending:
                 self.messages.append({"role": "user", "content": [
                     _error_result(b["id"], "Interrupted by an error.") for b in pending]})
+
+
+EDITS_FORMAT = ('edit_scene needs "edits" as a JSON ARRAY of objects, e.g. '
+                '{"edits": [{"old_str": "exact old text", "new_str": "replacement"}]}, '
+                'not a string. Send the call again in that form.')
+
+
+def _parse_edits(edits) -> list[dict]:
+    """The edits of an edit_scene call. Accepts the array also when it arrives JSON-encoded as a
+    string; anything else becomes a ToolError the model can act on."""
+    if isinstance(edits, str):
+        try:
+            edits = json.loads(edits)
+        except ValueError:
+            raise ToolError("The edits could not be read: they arrived as a malformed string. "
+                            + EDITS_FORMAT) from None
+    if isinstance(edits, dict):
+        edits = [edits]
+    if (not isinstance(edits, list) or not edits
+            or not all(isinstance(e, dict) and isinstance(e.get("old_str"), str)
+                       and isinstance(e.get("new_str"), str) for e in edits)):
+        raise ToolError("No usable edits. " + EDITS_FORMAT)
+    return edits
 
 
 def _apply_edits(original: str, edits: list[dict]) -> str:

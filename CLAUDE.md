@@ -11,7 +11,7 @@ Matekos Doksi and Prezi (same Tauri + vanilla JS + Vite stack, same NSIS/univers
 
 This file replaces a long claude.ai planning/building conversation; everything decided there is below.
 
-## Current status (v0.2.3)
+## Current status (v0.2.4)
 
 - **Fixed in `0cbe10f`; the Windows and macOS builds both passed and v0.1.8 is published as a prerelease.** Cause: commit `5fdda46` (v0.1.8) put the v0.1.8
   files flattened into the repo ROOT, while `src-tauri/`, `engine/` and `src/` still held v0.1.7
@@ -130,6 +130,11 @@ Models: `claude-sonnet-5-5` (default), `claude-opus-5-5`. Manim pinned to 0.22.1
   LayoutCheck.check_fill at the end of every scene (close_section). Content under the title band must
   span ≥ 60 % (LayoutCheck.FILL) of the usable height and width (margins 0.4/0.5, safe lanes excluded);
   title cards / ≤ 2 lone texts are skipped. Reported like other layout problems, so it triggers a fix.
+- Tools are `strict: true` (all objects `additionalProperties: false`; no minItems/min/max – strict
+  rejects them, so `_parse_edits` validates in code and also accepts a JSON-encoded string). Cause:
+  a turn where the model sent `edits` as one garbled string 4×, burned the retry budget and ended with
+  an empty reply – nothing shown. A reply with no text and no tool call now gets one "[App] reply now"
+  retry, then a Hungarian error; `refusal` stop reasons are shown too. Never end a turn silently.
 - Project files (`.manimai`, engine/package.py): zip with `manimai.json` (format 1) + meta, scene,
   history, versions/, renders/, audio/, overlay/ (no media/ cache, no exports/). Import unpacks only
   whitelisted paths into a new project (cost reset, unpinned). Buttons: share icon in the stage head
