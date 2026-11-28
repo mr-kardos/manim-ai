@@ -22,7 +22,7 @@ const LS_MODEL = 'manimai.model', LS_LAST = 'manimai.lastProject', LS_ASPECT = '
 const MODELS = { 'claude-sonnet-5-5': 'Claude Sonnet 5.5', 'claude-opus-5-5': 'Claude Opus 5.5' };
 // Shared-key proxy (proxy/README.md). Invite codes (`mai_…`) go through it; own API keys go straight
 // to Anthropic. Set this to the URL `npm run deploy` printed (no trailing slash).
-const PROXY_URL = '';
+const PROXY_URL = 'https://manim-ai-proxy.manim-ai-krisz.workers.dev';
 const INVITE_PREFIX = 'mai_';
 const ASPECT_RATIO_NUM = { '16:9': [16, 9], '9:16': [9, 16], '1:1': [1, 1], '4:3': [4, 3] };
 const QUALITY_SHORT = { m: 720, h: 1080, p: 1440, k: 2160 };
