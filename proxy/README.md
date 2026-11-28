@@ -4,7 +4,7 @@ This folder holds a small server program (a **Cloudflare Worker**) that lets you
 AI on **your** Anthropic account without ever seeing your API key.
 
 - You keep the real Anthropic key. It is stored only at Cloudflare, encrypted.
-- Each peer gets a personal **invite code** that looks like `mai_gxacr4vtpt13awt70pe4sy5eqekws6n2`.
+- Each peer gets a personal **invite code** that looks like `mai_0123456789abcdefghjkmnpqrstvwx`.
   They paste it into the app where an API key would go. That is all they ever do.
 - The Worker checks the code, checks the person's spending limit, and forwards the request to
   Anthropic with your key. It records how much each person spent.
@@ -192,6 +192,10 @@ npm run deploy
   https://manim-ai-proxy.krisz.workers.dev
   ```
 
+  It always has three parts: `manim-ai-proxy` (the Worker's name), then your subdomain, then
+  `workers.dev`. Copy it exactly as printed; leaving out the first part gives
+  *"Could not resolve host"*.
+
   **Write this address down.** It is your **proxy URL**. You need it in steps 9 and 10.
   It is not a secret: without an invite code, nobody can do anything with it.
 
@@ -247,23 +251,21 @@ You have to repeat this after every app release that changes the system prompt. 
    ```
    Invite code for Krisz (shown only now, send it privately):
 
-       mai_gxacr4vtpt13awt70pe4sy5eqekws6n2
+       mai_0123456789abcdefghjkmnpqrstvwx
    ```
 
 2. Test it. Put your own proxy URL and your own code in the command below:
 
    ```powershell
-   Invoke-RestMethod -Uri "https://manim-ai-proxy.krisz.workers.dev/v1/me" -Headers @{ "x-api-key" = "mai_gxacr4vtpt13awt70pe4sy5eqekws6n2" }
+   curl.exe -H "x-api-key: mai_0123456789abcdefghjkmnpqrstvwx" https://manim-ai-proxy.krisz.workers.dev/v1/me
    ```
+
+   (`curl.exe` comes with Windows and works in both PowerShell and Command Prompt.)
 
    If everything is set up, it shows your name and limits:
 
    ```
-   name        : Krisz
-   today_usd   : 0
-   daily_usd   : 5
-   month_usd   : 0
-   monthly_usd : 50
+   {"name":"Krisz","today_usd":0,"daily_usd":5,"month_usd":0,"monthly_usd":50}
    ```
 
    If you get an error instead, see [Troubleshooting](#14-troubleshooting).

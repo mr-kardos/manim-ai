@@ -10,7 +10,7 @@ RATE_PER_MIN = "20"     # requests per user per minute
 binding = "DB"
 database_name = "manim-ai-proxy"
 # Paste the id printed by `npx wrangler d1 create manim-ai-proxy` here.
-database_id = "00000000-0000-0000-0000-000000000000"
+database_id = "0f2d5b0d-d691-4d6e-9dff-edf26913363b"
 
 [observability]
 enabled = true
