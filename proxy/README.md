@@ -1,84 +1,503 @@
-# Manim AI shared-key proxy
+# Manim AI shared-key proxy: step-by-step guide
 
-A free Cloudflare Worker that lets peers use Manim AI on **your** Anthropic account without ever
-seeing your API key. Each peer gets a personal invite code (`mai_…`) that they paste into the app
-instead of an API key.
+This folder holds a small server program (a **Cloudflare Worker**) that lets your peers use Manim
+AI on **your** Anthropic account without ever seeing your API key.
+
+- You keep the real Anthropic key. It is stored only at Cloudflare, encrypted.
+- Each peer gets a personal **invite code** that looks like `mai_gxacr4vtpt13awt70pe4sy5eqekws6n2`.
+  They paste it into the app where an API key would go. That is all they ever do.
+- The Worker checks the code, checks the person's spending limit, and forwards the request to
+  Anthropic with your key. It records how much each person spent.
+- If a code leaks or someone overuses it, you switch off that one code. Nobody else is affected.
 
 ```
-App ──x-api-key: mai_…──▶ Worker (holds the real key) ──▶ api.anthropic.com
-                          checks code, quota, request shape; meters cost per user
+Peer's app ──(invite code)──▶ Cloudflare Worker ──(your real key)──▶ Anthropic
+                               checks the code and the limits,
+                               records the cost per person
 ```
 
-What the Worker enforces:
+Everything here is free. Cloudflare's free plan allows 100 000 requests a day, which is far more
+than you need, and it **never** switches a Worker off for inactivity.
 
-- only `POST /v1/messages` (streaming) and `GET /v1/me`; every other Anthropic endpoint is closed
-- only the app's models, `max_tokens` ≤ 32000, exactly the `write_scene` / `edit_scene` tools,
-  no server tools, and a system prompt whose hash you approved (`allow-prompt`)
-- per-user daily and monthly dollar limits, a per-minute request limit, revocation
-- cost is metered from the response stream with the same prices as `engine/manim_agent/config.py`
+The whole setup takes about 20–30 minutes, and you only do it once.
 
-A peer can still send hand-made requests that look like Manim AI with their own code, but that
-only spends their own limit and shows up in `usage`. Your key itself cannot leak from the app.
+---
 
-Cloudflare's free plan (100 000 requests/day, D1 included) never sleeps or shuts down a Worker
-for inactivity.
+## Contents
 
-## One-time setup (about 10 minutes)
+1. [Before you start](#1-before-you-start)
+2. [Make a separate key in the Anthropic Console](#2-make-a-separate-key-in-the-anthropic-console)
+3. [Create a free Cloudflare account](#3-create-a-free-cloudflare-account)
+4. [Install the tools and log in to Cloudflare](#4-install-the-tools-and-log-in-to-cloudflare)
+5. [Create the database](#5-create-the-database)
+6. [Put the Worker online](#6-put-the-worker-online)
+7. [Give the Worker your Anthropic key](#7-give-the-worker-your-anthropic-key)
+8. [Approve the app's system prompt](#8-approve-the-apps-system-prompt)
+9. [Make an invite code for yourself and test it](#9-make-an-invite-code-for-yourself-and-test-it)
+10. [Connect the app to the Worker](#10-connect-the-app-to-the-worker)
+11. [Invite your peers](#11-invite-your-peers)
+12. [Everyday commands](#12-everyday-commands)
+13. [After every app release](#13-after-every-app-release)
+14. [Troubleshooting](#14-troubleshooting)
+15. [What is protected and what is not](#15-what-is-protected-and-what-is-not)
+16. [Testing on your own computer (optional)](#16-testing-on-your-own-computer-optional)
 
-1. **Anthropic Console:** create a separate workspace (e.g. "Manim AI shared"), create an API key
-   in it, and set a monthly **spend limit** on the workspace. That is the hard ceiling even if
-   everything else failed.
-2. Create a free Cloudflare account at <https://dash.cloudflare.com/sign-up>.
-3. In this folder:
+---
+
+## 1. Before you start
+
+You need:
+
+- **Node.js**. You already have it, because you build the app with `npm`. To check, open
+  PowerShell and run the command below. It should print a version such as `v22.23.5`.
+
+  ```powershell
+  node -v
+  ```
+
+- **This repository** on your computer: `C:\Users\kardo\manim-ai`.
+- **An email address** for the Cloudflare account.
+- **Access to the Anthropic Console** (console.anthropic.com) with the account your peers will
+  share.
+
+All commands in this guide go into **PowerShell**. Paste each one, press Enter, and wait for it
+to finish before you run the next one.
+
+---
+
+## 2. Make a separate key in the Anthropic Console
+
+You will make a new key just for the Worker, in its own **workspace** with a **spend limit**. The
+spend limit is your safety net: whatever happens, Anthropic never charges more than that amount
+per month for this workspace.
+
+1. Go to <https://console.anthropic.com> and log in.
+2. Open **Settings** (bottom left), then **Workspaces**.
+3. Click **Create workspace** and name it, for example, `Manim AI shared`.
+4. Open the new workspace and find its **Limits** (it may be called "Spend limit"). Set a
+   **monthly spend limit**, for example `$30`. Pick an amount you are fine losing in the worst case.
+5. Go to **Settings → API keys** and click **Create key**.
+   - **Workspace:** choose `Manim AI shared`. This matters, because the spend limit applies only
+     to keys in this workspace.
+   - **Name:** for example `manim-ai-proxy`.
+6. Copy the key (it starts with `sk-ant-…`) and keep it in a safe place for a few minutes. You
+   need it in [step 7](#7-give-the-worker-your-anthropic-key). The Console shows it only once.
+
+> Don't put this key in the app and don't send it to anyone. Only the Worker gets it.
+
+The Console's menus may be named a little differently from what is written here. You are looking
+for: a new workspace, a monthly limit on it, and a key inside it.
+
+---
+
+## 3. Create a free Cloudflare account
+
+1. Go to <https://dash.cloudflare.com/sign-up>.
+2. Sign up with your email address and a password, then confirm the email Cloudflare sends you.
+3. If it asks what you want to do, skip it or choose the free plan. You don't need a domain name.
+
+That's all on the website. Everything else happens in PowerShell.
+
+---
+
+## 4. Install the tools and log in to Cloudflare
+
+1. Go to this folder:
 
    ```powershell
-   cd proxy
-   npm install
-   npx wrangler login
-   npx wrangler d1 create manim-ai-proxy
+   cd C:\Users\kardo\manim-ai\proxy
    ```
 
-   Paste the printed `database_id` into `wrangler.toml`.
-4. Create the tables, store the key, deploy:
+2. Install Wrangler, Cloudflare's command-line tool. It goes into this folder only, not onto the
+   whole computer. This takes a minute.
+
+   ```powershell
+   npm install
+   ```
+
+3. Log in to Cloudflare:
+
+   ```powershell
+   npx wrangler login
+   ```
+
+   A browser window opens and asks you to allow Wrangler to access your Cloudflare account. Click
+   **Allow**. Back in PowerShell you should see `Successfully logged in`.
+
+   If you get the error *"running scripts is disabled on this system"*, see
+   [Troubleshooting](#14-troubleshooting).
+
+4. Check that the login worked. It prints your email address:
+
+   ```powershell
+   npx wrangler whoami
+   ```
+
+---
+
+## 5. Create the database
+
+The Worker keeps its data (people, limits, spending) in a small free database called **D1**.
+
+1. Create it. `eeur` asks Cloudflare to keep it in Eastern Europe, close to you.
+
+   ```powershell
+   npx wrangler d1 create manim-ai-proxy --location eeur
+   ```
+
+   If Wrangler asks whether it should add the database to your config file for you, answer **No**
+   (`n`). You will paste it in yourself in the next step, which avoids a duplicate entry.
+
+   The output contains a block like this:
+
+   ```toml
+   [[d1_databases]]
+   binding = "DB"
+   database_name = "manim-ai-proxy"
+   database_id = "4f1c2a9e-1234-5678-9abc-def012345678"
+   ```
+
+2. Copy the **`database_id`** value, the long text in quotes.
+3. Open [wrangler.toml](wrangler.toml) in this folder, in VS Code or Notepad. Find this line:
+
+   ```toml
+   database_id = "00000000-0000-0000-0000-000000000000"
+   ```
+
+   Replace the zeros with your id, keeping the quotes, and save the file.
+
+4. Create the tables in the database:
 
    ```powershell
    npm run db:init
-   npx wrangler secret put ANTHROPIC_KEY
-   npm run deploy
    ```
 
-   `secret put` asks for the key (from step 1); it is stored encrypted at Cloudflare only.
-   `deploy` prints the URL, e.g. `https://manim-ai-proxy.<you>.workers.dev`.
-5. Put that URL into `PROXY_URL` at the top of `src/main.js`, and release the app.
-6. Approve the current system prompt (repeat after **every** release that changes
-   `engine/manim_agent/prompts/system_prompt.md`, otherwise peers get "ismeretlen rendszerprompt"):
+   If it asks *"This process may take some time… Ok to proceed?"*, answer **y**. At the end it
+   should say the commands ran successfully.
 
-   ```powershell
-   node admin.mjs allow-prompt
-   ```
+---
 
-## Everyday use
+## 6. Put the Worker online
 
 ```powershell
-node admin.mjs add "Kiss Anna" --daily 2 --monthly 20
-node admin.mjs list
-node admin.mjs usage 7
-node admin.mjs limit "Kiss Anna" --daily 5
-node admin.mjs revoke "Kiss Anna"
+npm run deploy
+```
+
+- **First time only:** Cloudflare may ask you to register a **workers.dev subdomain**, which is
+  your own name in the web address. Pick something short, for example your nickname. You can also
+  do this on the Cloudflare dashboard under **Workers & Pages**.
+- At the end, the output shows the Worker's web address, for example:
+
+  ```
+  https://manim-ai-proxy.krisz.workers.dev
+  ```
+
+  **Write this address down.** It is your **proxy URL**. You need it in steps 9 and 10.
+  It is not a secret: without an invite code, nobody can do anything with it.
+
+---
+
+## 7. Give the Worker your Anthropic key
+
+```powershell
+npx wrangler secret put ANTHROPIC_KEY
+```
+
+1. It asks `Enter a secret value:`.
+2. Paste the `sk-ant-…` key from [step 2](#2-make-a-separate-key-in-the-anthropic-console). In
+   PowerShell you can paste with **right-click** or **Ctrl+V**. **Nothing appears on screen while
+   you paste.** That is normal, because the key is hidden. Press **Enter**.
+3. It should say `Success! Uploaded secret ANTHROPIC_KEY`.
+
+The key is now stored encrypted at Cloudflare. It is not in any file on your computer or in the
+repository, and nobody can read it back, not even you. To change it later, run the same command
+again with a new key.
+
+You can now delete the key from wherever you kept it in step 2.
+
+---
+
+## 8. Approve the app's system prompt
+
+The Worker only accepts requests that carry the app's own system prompt
+(`engine/manim_agent/prompts/system_prompt.md`). This stops people from using their invite code as
+a general-purpose Claude chat. Tell the Worker which prompt is the real one:
+
+```powershell
+node admin.mjs allow-prompt
+```
+
+It prints something like `Accepted system prompt 13476876e423… (v0.2.4).`
+
+You have to repeat this after every app release that changes the system prompt. See
+[step 13](#13-after-every-app-release).
+
+---
+
+## 9. Make an invite code for yourself and test it
+
+1. Make a code for yourself. The limits are in US dollars.
+
+   ```powershell
+   node admin.mjs add "Krisz" --daily 5 --monthly 50
+   ```
+
+   It prints the code **only once**:
+
+   ```
+   Invite code for Krisz (shown only now, send it privately):
+
+       mai_gxacr4vtpt13awt70pe4sy5eqekws6n2
+   ```
+
+2. Test it. Put your own proxy URL and your own code in the command below:
+
+   ```powershell
+   Invoke-RestMethod -Uri "https://manim-ai-proxy.krisz.workers.dev/v1/me" -Headers @{ "x-api-key" = "mai_gxacr4vtpt13awt70pe4sy5eqekws6n2" }
+   ```
+
+   If everything is set up, it shows your name and limits:
+
+   ```
+   name        : Krisz
+   today_usd   : 0
+   daily_usd   : 5
+   month_usd   : 0
+   monthly_usd : 50
+   ```
+
+   If you get an error instead, see [Troubleshooting](#14-troubleshooting).
+
+---
+
+## 10. Connect the app to the Worker
+
+The app has to know your proxy URL.
+
+1. Open [src/main.js](../src/main.js) and find this line near the top:
+
+   ```js
+   const PROXY_URL = '';
+   ```
+
+2. Put your proxy URL between the quotes, **without a `/` at the end**:
+
+   ```js
+   const PROXY_URL = 'https://manim-ai-proxy.krisz.workers.dev';
+   ```
+
+3. Save the file.
+4. Test it on your computer first. Close the installed Manim AI, then run:
+
+   ```powershell
+   cd C:\Users\kardo\manim-ai
+   ```
+
+   ```powershell
+   npm run tauri dev
+   ```
+
+   Open **Beállítások** (top bar). Paste your `mai_…` code into the **Meghívókód vagy
+   API-kulcs** field and click **Mentés**. The status line should show your name and your
+   remaining daily budget. Then make a short test animation.
+
+   This replaces your own API key in the app. To switch back later, paste your `sk-ant-…` key into
+   the same field.
+
+5. If it works, release a new version as usual: bump the version, push, and run the
+   "Build installers" workflow (see the Release process in `CLAUDE.md`). Your peers need this new
+   version, because older versions don't know the proxy URL.
+
+---
+
+## 11. Invite your peers
+
+For each person:
+
+1. Make a code. The defaults are $2 a day and $20 a month. Change them with `--daily` and
+   `--monthly`.
+
+   ```powershell
+   node admin.mjs add "Kiss Anna"
+   ```
+
+2. Send the code to that person **privately** (direct message, not a group chat).
+   Each code belongs to one person, so you can see who spent what.
+
+A message you can send them (in Hungarian):
+
+> Szia! Itt a Manim AI: [link a letöltéshez]. Telepítsd, és amikor az első indításnál kulcsot kér,
+> másold be ezt a meghívókódot: `mai_…`
+> Ne add tovább senkinek, ez a te személyes kódod. Naponta $2 a kereted.
+
+If someone loses their code, give them a new one. The old one stops working at once:
+
+```powershell
 node admin.mjs new-code "Kiss Anna"
 ```
 
-`add` and `new-code` print the code once; send it privately. Limits are in USD, `none` means
-unlimited. Days and months follow Hungarian time.
+---
 
-## Local testing
+## 12. Everyday commands
+
+Run these from `C:\Users\kardo\manim-ai\proxy`.
+
+| What you want | Command |
+|---|---|
+| Add a person | `node admin.mjs add "Name" --daily 2 --monthly 20` |
+| See everyone and their spending | `node admin.mjs list` |
+| See spending per day (last 7 days) | `node admin.mjs usage 7` |
+| Change someone's limits | `node admin.mjs limit "Name" --daily 5 --monthly 40` |
+| Remove a limit | `node admin.mjs limit "Name" --daily none` |
+| Switch someone off | `node admin.mjs revoke "Name"` |
+| Switch them back on | `node admin.mjs unrevoke "Name"` |
+| Replace a lost or leaked code | `node admin.mjs new-code "Name"` |
+| List approved system prompts | `node admin.mjs prompts` |
+| Show all commands | `node admin.mjs` |
+
+Good to know:
+
+- Days and months follow **Hungarian time**, so the daily limit resets at midnight.
+- A request that is already running finishes even if it goes over the limit. The next one is
+  refused. So someone can go over their limit by the cost of one request (usually a few cents,
+  at most about $1).
+- Everyone can make at most 20 requests a minute. To change this, edit `RATE_PER_MIN` in
+  [wrangler.toml](wrangler.toml) and run `npm run deploy` again.
+- For the overall bill, also check the **Usage** page in the Anthropic Console.
+
+---
+
+## 13. After every app release
+
+- **If `system_prompt.md` changed** in the release, run this **before** your peers update:
+
+  ```powershell
+  cd C:\Users\kardo\manim-ai\proxy
+  ```
+
+  ```powershell
+  node admin.mjs allow-prompt
+  ```
+
+  The old approved prompts stay approved, so people on older versions keep working too.
+  If you forget this, people on the new version see the error
+  *„ismeretlen rendszerprompt (régi vagy módosított app?)”*.
+
+- **If you changed prices or models** in `engine/manim_agent/config.py`, copy the same numbers into
+  `PRICES` at the top of [src/index.js](src/index.js) and run `npm run deploy`. Otherwise the
+  Worker refuses the new model or records the wrong cost.
+
+- **If you changed the Worker's code** (`src/index.js`), run `npm run deploy`.
+
+---
+
+## 14. Troubleshooting
+
+**"running scripts is disabled on this system" when running `npx` or `npm`**
+Windows PowerShell blocks `.ps1` scripts by default. Either type `npx.cmd` instead of `npx` (and
+`npm.cmd` instead of `npm`), or allow scripts for your user once:
 
 ```powershell
-npm run db:init:local
-node admin.mjs allow-prompt --local
-node admin.mjs add "Teszt" --local
+Set-ExecutionPolicy -Scope CurrentUser RemoteSigned
 ```
 
-Create `proxy/.dev.vars` (git-ignored) with `ANTHROPIC_KEY=sk-ant-…` and run `npm run dev`
-(port 8787). Add `UPSTREAM=http://127.0.0.1:9000` to `.dev.vars` to send requests to a fake
-Anthropic server instead. Point a dev build of the app at it with `PROXY_URL = 'http://127.0.0.1:8787'`.
+**`npm run db:init` or `admin.mjs` says it can't find the database**
+The `database_id` in `wrangler.toml` is still the zeros, or was pasted wrong. Repeat
+[step 5](#5-create-the-database). To see your databases and their ids:
+
+```powershell
+npx wrangler d1 list
+```
+
+**`admin.mjs` says you are not logged in, or asks you to log in**
+Run `npx wrangler login` again.
+
+**The app or the test says „Ez a meghívókód nem érvényes.”**
+The code is wrong or incomplete. Codes are case-sensitive and start with `mai_`. Check with
+`node admin.mjs list` that the person exists. If in doubt, run `new-code`.
+
+**„A közös kulcs nem működik.”**
+The Anthropic key in the Worker is wrong or was deleted in the Console. Make a new key in the
+`Manim AI shared` workspace and repeat [step 7](#7-give-the-worker-your-anthropic-key).
+
+**„A közös fiók kerete elfogyott.”**
+The workspace hit its monthly spend limit, or the Anthropic account is out of credit. Raise the
+limit or top up the balance in the Console.
+
+**„ismeretlen rendszerprompt”**
+Run `node admin.mjs allow-prompt` (see [step 13](#13-after-every-app-release)). Make sure your
+repository is on the same version that your peers have installed.
+
+**„Ebben a verzióban nincs beállítva a közös szerver…”**
+`PROXY_URL` in `src/main.js` is empty in the build that person installed. Do
+[step 10](#10-connect-the-app-to-the-worker) and release a new version.
+
+**See what the Worker is doing right now**
+This shows every request live (press Ctrl+C to stop):
+
+```powershell
+npx wrangler tail
+```
+
+You can also open the Cloudflare dashboard → **Workers & Pages** → `manim-ai-proxy` → **Logs**.
+
+---
+
+## 15. What is protected and what is not
+
+**Protected:**
+
+- Your Anthropic key never leaves Cloudflare. It is not in the app, so nobody can dig it out.
+- Invite codes are stored only as a fingerprint (hash), so even the database doesn't contain them.
+- A code works only for Manim AI-shaped requests: only the app's two models, at most 32 000
+  output tokens, exactly the app's two tools, and only the approved system prompt. All other
+  Anthropic features (other endpoints, web search, file uploads and so on) are closed.
+- Every person has a daily and a monthly limit, and you can switch anyone off at once.
+- On top of all this, the workspace spend limit caps the total bill.
+
+**Not fully protected:**
+
+- A determined peer could write requests by hand that look exactly like the app's, using their
+  own code. That spends only **their own** limit and shows up under their name in
+  `node admin.mjs usage`. No free setup can rule this out completely.
+- If a request is stopped halfway (the Stop button), part of its cost may not be recorded.
+  Anthropic still charges for it, so `list` can show slightly less than the Console's Usage page.
+
+---
+
+## 16. Testing on your own computer (optional)
+
+Only needed if you change the Worker's code and want to try it before deploying.
+
+1. Create a local copy of the database and a test user:
+
+   ```powershell
+   npm run db:init:local
+   ```
+
+   ```powershell
+   node admin.mjs allow-prompt --local
+   ```
+
+   ```powershell
+   node admin.mjs add "Teszt" --local
+   ```
+
+2. Create a file called `.dev.vars` in this folder with your key in it. Git ignores this file, so
+   it won't be committed.
+
+   ```
+   ANTHROPIC_KEY=sk-ant-...
+   ```
+
+   To test without spending money, you can also point the Worker at a fake Anthropic server by
+   adding a line such as `UPSTREAM=http://127.0.0.1:9000`.
+
+3. Start the local Worker. It runs at `http://127.0.0.1:8787`.
+
+   ```powershell
+   npm run dev
+   ```
+
+4. To point a dev build of the app at it, set `PROXY_URL = 'http://127.0.0.1:8787'` in
+   `src/main.js` for the test. Put your real URL back afterwards.
