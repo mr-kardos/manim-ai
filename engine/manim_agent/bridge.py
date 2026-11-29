@@ -29,7 +29,7 @@ Commands (stdin):
   {"cmd": "add_overlay", "path": "...", "scene": 0, "offset": 0}  video onto the overlay track (+ its sound)
   {"cmd": "set_clips", "clips": [...], "overlays": [...]}   move / cut / crop / remove items (no render)
   {"cmd": "pin", "project": "path", "pinned": true}   keep a project at the top of the list
-  {"cmd": "delete_project", "project": "path"}     move it to "Törölt projektek" (recoverable by hand)
+  {"cmd": "delete_project", "project": "path"}     delete the project folder for good (the UI asks first)
   {"cmd": "export_project", "project": "path", "dest": "x.manimai"}   shareable project file (package.py)
   {"cmd": "import_project", "path": "x.manimai"}    unpack it as a new project and open it
   {"cmd": "cancel"}
@@ -129,10 +129,16 @@ class Bridge:
             if is_open and self.busy:
                 emit({"type": "error", "message": "Ez a projekt most dolgozik. Állítsd le, aztán töröld."})
                 return
-            dest = Project.open(msg["project"]).move_to_trash()
             if is_open:
                 self.agent = None
-            emit({"type": "project_deleted", "project": str(target), "moved_to": str(dest), "was_open": is_open})
+            try:
+                Project.open(msg["project"]).delete()
+            except OSError as e:
+                emit({"type": "error", "message": f"A projektet nem sikerült teljesen törölni ({e}). "
+                                                  "Zárd be a fájljait (pl. lejátszót), és próbáld újra."})
+                emit({"type": "projects", "items": Project.list_summaries()})
+                return
+            emit({"type": "project_deleted", "project": str(target), "was_open": is_open})
             emit({"type": "projects", "items": Project.list_summaries()})
             return
         if cmd == "set_mode":

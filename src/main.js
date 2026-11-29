@@ -397,7 +397,7 @@ function onEvent(ev) {
     case 'project_deleted':
       if (ev.was_open) startNewProject();
       if (localStorage.getItem(LS_LAST) === ev.project) localStorage.removeItem(LS_LAST);
-      toast('A projekt törölve. A mappája: ' + ev.moved_to, 6000);
+      toast('A projekt véglegesen törölve.', 4000);
       break;
     case 'project_exported': {
       const mb = (ev.size / 1048576).toFixed(1).replace('.', ',');
@@ -655,10 +655,15 @@ function renderProjects() {
       if (state.busy) return toast('Várd meg, amíg az aktuális folyamat befejeződik.');
       send({ cmd: 'duplicate_project', project: p.path });
     };
-    li.querySelector('.del').onclick = e => {
+    li.querySelector('.del').onclick = async e => {
       e.stopPropagation();
       if (state.busy && state.project?.path === p.path) return toast('Ez a projekt most dolgozik. Állítsd le, aztán töröld.');
-      if (!confirm(`Törlöd a(z) „${p.title}” projektet?\n\nEltűnik a listából; a mappája a „Törölt projektek” mappába kerül, onnan visszaállítható.`)) return;
+      const { ask } = await import('@tauri-apps/plugin-dialog');
+      const n = p.versions.length;
+      const ok = await ask(`Véglegesen törlöd a(z) „${p.title}” projektet?\n\nA teljes mappája törlődik${n ? ` (${n} változat, az előnézetek, hangok és exportált videók is)` : ''}. Ez nem vonható vissza.`,
+        { title: 'Projekt törlése', kind: 'warning', okLabel: 'Végleges törlés', cancelLabel: 'Mégse' });
+      if (!ok) return;
+      if (state.project?.path === p.path) { startNewProject(); $('#video').load(); }   // release the open video file
       send({ cmd: 'delete_project', project: p.path });
     };
     ul.appendChild(li);
@@ -987,7 +992,7 @@ function showVersion(n, path) {
   state.viewing = n;
   $('#app').classList.remove('no-chat');
   const v = $('#video');
-  v.src = videoUrl(path || `${state.project.path}/renders/v${String(n).padStart(3, '0')}.mp4`);
+  v.src = videoUrl(path || `${state.project.renders_dir || state.project.path + '/Előnézetek'}/v${String(n).padStart(3, '0')}.mp4`);
   v.loop = state.loop;
   v.playbackRate = PLAY_RATES[state.playRateIdx];
   v.hidden = false; $('#empty').hidden = true;

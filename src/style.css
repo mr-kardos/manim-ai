@@ -163,7 +163,7 @@ input[type=range]::-moz-range-thumb { width: 11px; height: 11px; border-radius: 
 .projects li .p-meta { display: flex; align-items: center; gap: 6px; font-size: 11px; color: var(--subtle); margin-top: 1px; }
 .projects li.active .p-meta { color: var(--muted); }
 .p-ar { padding: 0 4px; border-radius: 4px; background: rgba(255, 255, 255, .06); font-variant-numeric: tabular-nums; }
-.projects li .p-tools { position: absolute; top: 50%; right: 6px; transform: translateY(-50%); display: flex; gap: 1px; padding-left: 16px; background: linear-gradient(to right, transparent, var(--row-bg) 14px); opacity: 0; pointer-events: none; transition: opacity .1s; }
+.projects li .p-tools { position: absolute; top: 0; bottom: 0; right: 0; display: flex; align-items: center; gap: 1px; padding: 0 6px 0 22px; border-radius: 0 var(--radius-sm) var(--radius-sm) 0; background: linear-gradient(to right, transparent, var(--row-bg) 18px); opacity: 0; pointer-events: none; transition: opacity .1s; }
 .projects li:hover .p-tools, .projects li:focus-within .p-tools { pointer-events: auto; }
 .projects li.pinned .p-title { padding-right: 22px; }
 .projects li:hover .p-tools, .projects li:focus-within .p-tools { opacity: 1; }
@@ -172,7 +172,7 @@ input[type=range]::-moz-range-thumb { width: 11px; height: 11px; border-radius: 
 .projects li .p-tools button.del:hover { color: var(--red); }
 .projects li .p-tools .ico { width: 13px; height: 13px; }
 .projects li.pinned .p-tools { opacity: 1; pointer-events: auto; }
-.projects li.pinned:not(:hover):not(:focus-within) .p-tools { top: 7px; transform: none; background: none; }
+.projects li.pinned:not(:hover):not(:focus-within) .p-tools { bottom: auto; top: 4px; padding-left: 0; background: none; }
 .projects li.pinned .p-tools .pin { color: var(--accent); }
 .projects li.pinned:not(:hover):not(:focus-within) .p-tools .dup,
 .projects li.pinned:not(:hover):not(:focus-within) .p-tools .del { display: none; }
@@ -183,7 +183,7 @@ input[type=range]::-moz-range-thumb { width: 11px; height: 11px; border-radius: 
 .rail-foot { padding: 10px 10px 12px; display: grid; gap: 6px; border-top: 1px solid var(--line); }
 .rail-foot-btns { display: flex; align-items: center; gap: 4px; }
 .rail-foot-btns > button:first-child { flex: 1; justify-content: flex-start; }
-.ver { color: var(--subtle); font-size: 11.5px; align-self: flex-end; margin-bottom: 3px; margin-left: -4px; }
+.ver { color: var(--subtle); font-size: 11.5px; margin-left: auto; }
 .update { background: var(--raised); border: 1px solid var(--yellow); border-radius: 8px; padding: 8px 10px; font-size: 12.5px; }
 .update button { margin-top: 6px; width: 100%; }
 

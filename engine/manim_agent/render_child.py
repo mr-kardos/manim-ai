@@ -139,6 +139,9 @@ class LayoutCheck:
     MAX = 12
 
     FILL = 0.6   # the content of a finished scene should span at least this much of the usable height/width
+    # Largest font sizes (on the 8-unit short side) before text counts as blown up to fill space.
+    MAX_TEXT_FONT = 56     # Text / MarkupText / Paragraph / Tex
+    MAX_MATH_FONT = 80     # MathTex (default 48; one highlighted key result may go up to ~72)
 
     def __init__(self):
         self.issues, self.seen = [], set()
@@ -164,6 +167,7 @@ class LayoutCheck:
             mobs = [m for m in scene.mobjects if self._visible(m)]
             boxes = [b for b in (self._box(m) for m in mobs) if b]
             texts = self._texts(mobs)
+            self.check_font_sizes(scene, name, t, texts)
             # a title card or a single closing line is fine as it is
             if not boxes or (len(texts) <= 2 and len(texts) == len(mobs)):
                 return
@@ -180,6 +184,9 @@ class LayoutCheck:
                 title_ids = {id(m) for m, _ in titles}
                 top = min(b[1] for _, b in titles) - 0.2
                 boxes = [b for m, b in zip(mobs, (self._box(m) for m in mobs)) if b and id(m) not in title_ids]
+            # only text and formulas (no figure): they are not scaled up to fill the frame, so only
+            # ask for them to be spread over the height
+            text_only = all(self._is_textual(m) for m in mobs)
             x0 = max(left, min(b[0] for b in boxes)); x1 = min(right, max(b[2] for b in boxes))
             y0 = max(bottom, min(b[1] for b in boxes)); y1 = min(top, max(b[3] for b in boxes))
             fill_h = max(0.0, y1 - y0) / max(1e-6, top - bottom)
@@ -188,16 +195,53 @@ class LayoutCheck:
             if fill_h < self.FILL:
                 short.append(f"{round(100 * fill_h)}% of the usable height (y {y0:.1f} … {y1:.1f} of "
                              f"{bottom:.1f} … {top:.1f})")
-            if fill_w < self.FILL:
+            if fill_w < self.FILL and not text_only:
                 short.append(f"{round(100 * fill_w)}% of the usable width (x {x0:.1f} … {x1:.1f} of "
                              f"{left:.1f} … {right:.1f})")
-            if short:
+            if short and text_only:
+                self._add(("fill", name), f"end of scene „{name}” at {t:.1f} s: the text/formulas cover only "
+                          + " and ".join(short) + ". Spread them over the height (arrange(DOWN, buff=...) "
+                          "with larger buffs, or add a supporting figure); do NOT enlarge the fonts to fill space")
+            elif short:
                 self._add(("fill", name), f"end of scene „{name}” at {t:.1f} s: the content covers only "
-                          + " and ".join(short) + ". Fill the frame: scale the figure/formulas up "
+                          + " and ".join(short) + ". Fill the frame: scale the figure/diagram/graph up "
                           "(scale_to_fit_height / scale_to_fit_width against the free space), place text "
-                          "beside or below the figure, and spread the parts to use the empty bands")
+                          "beside or below the figure, and spread the parts to use the empty bands. Keep "
+                          "text and formulas at normal font sizes: never blow them up to fill space")
         except Exception:  # noqa: BLE001 - a check must never break a render
             pass
+
+    @staticmethod
+    def _is_textual(m, depth=0):
+        """Text/formula, or a group made only of them (a highlight box or underline is not)."""
+        from manim import DecimalNumber, MarkupText, MathTex, Paragraph, SingleStringMathTex, Tex, Text
+        if isinstance(m, (Text, MarkupText, Paragraph, MathTex, SingleStringMathTex, Tex, DecimalNumber)):
+            return True
+        subs = [c for c in m.submobjects]
+        if not subs or depth > 6:
+            return not len(getattr(m, "points", ()))    # empty container: neutral; a shape: not text
+        return all(LayoutCheck._is_textual(c, depth + 1) for c in subs)
+
+    def check_font_sizes(self, scene, name, t, texts):
+        """Text or formulas blown up far beyond reading size (usually to fill an empty frame)."""
+        from manim import MathTex, SingleStringMathTex, Tex
+        _, _, fw, fh = self._frame(scene)
+        zoom = 8.0 / max(1e-6, min(fw, fh))     # camera zoom changes the size on screen
+        big = []
+        for m in texts:
+            try:
+                fs = float(m.font_size) * zoom
+            except Exception:  # noqa: BLE001 - DecimalNumber etc. without a usable font_size
+                continue
+            is_math = isinstance(m, (MathTex, SingleStringMathTex)) and not isinstance(m, Tex)
+            limit = self.MAX_MATH_FONT if is_math else self.MAX_TEXT_FONT
+            if fs > limit:
+                label = getattr(m, "tex_string", None) or getattr(m, "text", None) or type(m).__name__
+                big.append(f"„{str(label)[:40]}” ≈ font_size {round(fs)}")
+        if big:
+            self._add(("font", name), f"end of scene „{name}” at {t:.1f} s: oversized text/formulas: "
+                      + "; ".join(big[:4]) + f". Use normal sizes (text ≤ {self.MAX_TEXT_FONT - 16}, formulas "
+                      "≤ 60, one key result up to 72); fill empty space with spacing or a figure instead")
 
     @staticmethod
     def _visible(m):

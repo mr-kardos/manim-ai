@@ -171,17 +171,27 @@ class Project:
     def pinned(self, value: bool) -> None:
         self._set_meta(pinned=bool(value))
 
-    def move_to_trash(self) -> Path:
-        """Deletes the project from the list by moving its folder to "Törölt projektek" next to the
-        projects folder, so it can still be recovered by hand. Returns the new location."""
-        trash = self.root.parent.parent / "Törölt projektek"
-        trash.mkdir(parents=True, exist_ok=True)
-        dest, n = trash / self.root.name, 2
-        while dest.exists():
-            dest = trash / f"{self.root.name}-{n}"
-            n += 1
-        shutil.move(str(self.root), str(dest))
-        return dest
+    def delete(self) -> None:
+        """Deletes the whole project folder for good (the UI asks first). Retries briefly: on Windows
+        the preview video can stay open in the window for a moment after it was unloaded."""
+        import os
+        import stat
+        import time
+
+        def make_writable(func, path, _exc):
+            os.chmod(path, stat.S_IWRITE)
+            func(path)
+
+        for attempt in range(6):
+            try:
+                shutil.rmtree(self.root, onerror=make_writable)
+                return
+            except FileNotFoundError:
+                return
+            except OSError:
+                if attempt == 5:
+                    raise
+                time.sleep(0.4)
 
     @property
     def cost(self) -> float:
@@ -236,7 +246,7 @@ class Project:
         return {"id": self.root.name, "title": self.title, "path": str(self.root), "versions": vs,
                 "aspect": self.aspect, "mode": self.mode, "cost": round(self.cost, 4),
                 "options": self.options, "speed": self.speed, "colors": self.colors, "plan": self.plan,
-                "pinned": self.pinned, "exports": self.exports_list(),
+                "pinned": self.pinned, "exports": self.exports_list(), "renders_dir": str(self.dir("renders")),
                 "latest_video": str(self.version_video(vs[-1])) if vs else None, "updated": stamp}
 
     @classmethod
