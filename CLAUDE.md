@@ -11,7 +11,7 @@ Matekos Doksi and Prezi (same Tauri + vanilla JS + Vite stack, same NSIS/univers
 
 This file replaces a long claude.ai planning/building conversation; everything decided there is below.
 
-## Current status (v0.2.5)
+## Current status (v0.2.6)
 
 - **Fixed in `0cbe10f`; the Windows and macOS builds both passed and v0.1.8 is published as a prerelease.** Cause: commit `5fdda46` (v0.1.8) put the v0.1.8
   files flattened into the repo ROOT, while `src-tauri/`, `engine/` and `src/` still held v0.1.7
