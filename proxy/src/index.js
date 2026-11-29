@@ -8,6 +8,8 @@
 // Routes:
 //   POST /v1/messages   the only Anthropic endpoint passed through (stream: true only)
 //   GET  /v1/me         who the code belongs to and how much of the budget is left (setup check)
+//   POST /v1/register   self sign-up: {name, group_code} → {name, code, daily_usd, monthly_usd}
+//                       (only while a group code is set with `admin.mjs set-group-code`)
 
 const UPSTREAM = 'https://api.anthropic.com';
 
@@ -38,6 +40,7 @@ export default {
     try {
       if (url.pathname === '/v1/me' && req.method === 'GET') return await me(req, env);
       if (url.pathname === '/v1/messages' && req.method === 'POST') return await messages(req, env, ctx);
+      if (url.pathname === '/v1/register' && req.method === 'POST') return await register(req, env, ctx);
       return fail(404, 'not_found_error', 'not_found', 'Ismeretlen végpont.');
     } catch (e) {
       console.error(e && e.stack || e);
@@ -73,6 +76,29 @@ function cost(model, u) {
     + (u.cache_read_input_tokens || 0) * p.cache_read) / 1e6;
 }
 
+// Settings changed with `admin.mjs set …` (table `settings`); these apply until then.
+// Total caps are NULL (none) by default: set them, they protect against unknown sign-ups.
+const SETTING_DEFAULTS = {
+  group_code_hash: null,          // NULL = self sign-up switched off
+  default_daily: '1', default_monthly: '10',          // limits of a new self-signed-up user (USD)
+  signup_per_ip_day: '10', signup_per_day: '20',      // sign-ups per network address / in total, per day
+  global_daily_usd: null, global_monthly_usd: null,   // all users together (USD)
+};
+const num = v => (v == null || v === '' ? null : Number(v));
+
+async function getSettings(env) {
+  const { results } = await env.DB.prepare('SELECT key, value FROM settings').all();
+  const s = { ...SETTING_DEFAULTS };
+  for (const r of results || []) s[r.key] = r.value;
+  return s;
+}
+
+function newCode() {
+  // same alphabet as admin.mjs: 160 random bits, no look-alike characters
+  const abc = '0123456789abcdefghjkmnpqrstvwxyz';
+  return 'mai_' + [...crypto.getRandomValues(new Uint8Array(32))].map(b => abc[b & 31]).join('');
+}
+
 /** The user behind the request's invite code with today's and this month's spend, or a Response. */
 async function lookup(req, env) {
   // the Python SDK (2.x) sends the key as a Bearer token, older SDKs and the app's fetch as x-api-key
@@ -100,6 +126,78 @@ async function me(req, env) {
     name: u.name, today_usd: u.today_usd, daily_usd: u.daily_usd,
     month_usd: u.month_usd, monthly_usd: u.monthly_usd,
   }, { headers: CORS });
+}
+
+// ------------------------------------------------------------------ POST /v1/register
+
+/** "  kiss   anna " → "Kiss Anna"-like check: 2+ words of letters, 5–60 chars; null when invalid. */
+function cleanName(v) {
+  const n = String(v || '').normalize('NFC').replace(/\s+/g, ' ').trim();
+  if (n.length < 5 || n.length > 60 || !n.includes(' ')) return null;
+  if (!/^\p{L}[\p{L}\p{M} .'’-]*$/u.test(n)) return null;
+  return n.replace(/(^|[ -])(\p{L})/gu, (_, sep, ch) => sep + ch.toUpperCase());   // "kiss anna" → "Kiss Anna"
+}
+
+async function bumpAttempt(env, ipHash, day, col) {
+  await env.DB.prepare(
+    `INSERT INTO reg_attempts (ip_hash, day, fails, ok) VALUES (?1, ?2, ?3, ?4)
+     ON CONFLICT(ip_hash, day) DO UPDATE SET fails = fails + excluded.fails, ok = ok + excluded.ok`)
+    .bind(ipHash, day, col === 'fails' ? 1 : 0, col === 'ok' ? 1 : 0).run();
+}
+
+async function notify(env, text) {
+  if (!env.NOTIFY_WEBHOOK) return;
+  // Discord reads `content`, Slack and most chat webhooks read `text`
+  await fetch(env.NOTIFY_WEBHOOK, {
+    method: 'POST', headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ content: text, text }),
+  }).catch(e => console.error('notify failed', e));
+}
+
+async function register(req, env, ctx) {
+  const s = await getSettings(env);
+  if (!s.group_code_hash)
+    return fail(403, 'permission_error', 'signup_off', 'Az önálló regisztráció most ki van kapcsolva. Kérj meghívókódot attól, akitől az appot kaptad.');
+
+  let b = null;
+  try { b = await req.json(); } catch { /* handled below */ }
+  const name = cleanName(b && b.name);
+  if (!name) return fail(400, 'invalid_request_error', 'bad_name', 'Add meg a teljes neved (vezetéknév és keresztnév, csak betűk).');
+  const group = String((b && b.group_code) || '').trim().toLowerCase();
+
+  const day = today();
+  const ipHash = await sha256('manimai:' + (req.headers.get('cf-connecting-ip') || 'unknown'));
+  const att = (await env.DB.prepare('SELECT fails, ok FROM reg_attempts WHERE ip_hash = ?1 AND day = ?2')
+    .bind(ipHash, day).first()) || { fails: 0, ok: 0 };
+  if (att.fails >= 10)
+    return fail(429, 'rate_limit_error', 'signup_rate', 'Túl sok hibás próbálkozás. Holnap próbáld újra.');
+  if (!group || await sha256(group) !== s.group_code_hash) {
+    await bumpAttempt(env, ipHash, day, 'fails');
+    return fail(403, 'permission_error', 'bad_group', 'Hibás csoportkód. Kérdezd meg attól, akitől az appot kaptad.');
+  }
+  const perIp = num(s.signup_per_ip_day), perDay = num(s.signup_per_day);   // null = no limit
+  if (perIp != null && att.ok >= perIp)
+    return fail(429, 'rate_limit_error', 'signup_rate', 'Erről a hálózatról ma már sokan regisztráltak. Holnap próbáld újra, vagy kérj meghívókódot.');
+  const total = await env.DB.prepare('SELECT COUNT(*) AS n FROM signups WHERE day = ?1').bind(day).first();
+  if (perDay != null && total.n >= perDay)
+    return fail(429, 'rate_limit_error', 'signup_rate', 'Ma már túl sokan regisztráltak. Holnap próbáld újra, vagy kérj meghívókódot.');
+
+  // names are unique: a second "Kiss Anna" (or Anna again after a revoke) becomes "Kiss Anna (2)"
+  const code = newCode();
+  const daily = num(s.default_daily), monthly = num(s.default_monthly);
+  let user = null;
+  for (let i = 1; i <= 50 && !user; i++) {
+    const candidate = i === 1 ? name : `${name} (${i})`;
+    user = await env.DB.prepare(
+      `INSERT INTO users (name, code_hash, daily_usd, monthly_usd) VALUES (?1, ?2, ?3, ?4)
+       ON CONFLICT(name) DO NOTHING RETURNING id, name`).bind(candidate, await sha256(code), daily, monthly).first();
+  }
+  if (!user) return fail(409, 'invalid_request_error', 'name_taken', 'Ezzel a névvel már túl sokan regisztráltak.');
+  await env.DB.prepare('INSERT INTO signups (user_id, ip_hash, day) VALUES (?1, ?2, ?3)').bind(user.id, ipHash, day).run();
+  await bumpAttempt(env, ipHash, day, 'ok');
+  ctx.waitUntil(notify(env, `Manim AI: új regisztráció – ${user.name} (#${user.id}). Letiltás: node admin.mjs revoke ${user.id}`));
+
+  return Response.json({ name: user.name, code, daily_usd: daily, monthly_usd: monthly }, { headers: CORS });
 }
 
 // ------------------------------------------------------------------ POST /v1/messages
@@ -173,6 +271,18 @@ async function messages(req, env, ctx) {
     return fail(403, 'permission_error', 'quota_day', `Elérted a mai keretedet (${usd(user.daily_usd)}). Holnap újra használhatod.`);
   if (user.monthly_usd != null && user.month_usd >= user.monthly_usd)
     return fail(403, 'permission_error', 'quota_month', `Elérted a havi keretedet (${usd(user.monthly_usd)}). Jövő hónapban újra használhatod.`);
+  const s = await getSettings(env);
+  const gDay = num(s.global_daily_usd), gMonth = num(s.global_monthly_usd);
+  if (gDay != null || gMonth != null) {
+    const day = today();
+    const g = await env.DB.prepare(
+      `SELECT COALESCE(SUM(CASE WHEN day = ?1 THEN cost_usd END), 0) AS d, COALESCE(SUM(cost_usd), 0) AS m
+         FROM usage WHERE day LIKE ?2`).bind(day, day.slice(0, 8) + '%').first();
+    if (gDay != null && g.d >= gDay)
+      return fail(403, 'permission_error', 'quota_all_day', 'A közös keret mára elfogyott. Holnap újra használhatod.');
+    if (gMonth != null && g.m >= gMonth)
+      return fail(403, 'permission_error', 'quota_all_month', 'A közös keret erre a hónapra elfogyott. Jövő hónapban újra használhatod.');
+  }
   const perMin = Number(env.RATE_PER_MIN || 20);
   if (await bumpRate(env, user.id) > perMin)
     return fail(429, 'rate_limit_error', 'rate', 'Túl sok kérés egy perc alatt. Várj egy kicsit.');

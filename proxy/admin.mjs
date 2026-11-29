@@ -9,6 +9,9 @@
 //   node admin.mjs new-code "Kiss Anna"                         replace a lost / leaked code
 //   node admin.mjs allow-prompt [file] [--note v0.2.5]          accept this system_prompt.md (every release!)
 //   node admin.mjs prompts                                      accepted prompt hashes
+//   node admin.mjs set-group-code matek2026                     turn on self sign-up in the app ("off" = turn it off)
+//   node admin.mjs set global-daily 10                          change a setting ("none" = no limit), see `settings`
+//   node admin.mjs settings                                     show all settings
 //
 // Add --local to work on the `wrangler dev` database instead of the deployed one.
 
@@ -80,6 +83,22 @@ function printCode(name, code) {
   console.log('They paste it into Manim AI into the "Meghívókód vagy API-kulcs" field.');
 }
 
+// `set` names → settings keys (defaults mirror SETTING_DEFAULTS in src/index.js)
+const SETTING_KEYS = {
+  'global-daily': 'global_daily_usd', 'global-monthly': 'global_monthly_usd',
+  'default-daily': 'default_daily', 'default-monthly': 'default_monthly',
+  'signups-per-network': 'signup_per_ip_day', 'signups-per-day': 'signup_per_day',
+};
+const SETTING_DEFAULTS = { default_daily: '1', default_monthly: '10', signup_per_ip_day: '10', signup_per_day: '20' };
+const SETTING_HELP = {
+  'global-daily': 'USD per day for ALL users together',
+  'global-monthly': 'USD per month for ALL users together',
+  'default-daily': 'USD per day for a new user who signs up in the app',
+  'default-monthly': 'USD per month for a new user who signs up in the app',
+  'signups-per-network': 'sign-ups per day from one network address (a school shares one)',
+  'signups-per-day': 'sign-ups per day in total',
+};
+
 const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Budapest' }).format(new Date());
 
 // ------------------------------------------------------------------ commands
@@ -105,6 +124,8 @@ switch (cmd) {
   case 'list': {
     const rows = sql(`SELECT u.id, u.name, u.daily_usd AS daily, u.monthly_usd AS monthly,
         CASE u.revoked WHEN 1 THEN 'REVOKED' ELSE '' END AS status,
+        CASE WHEN EXISTS (SELECT 1 FROM signups s WHERE s.user_id = u.id) THEN 'app' ELSE 'admin' END AS via,
+        substr(u.created, 1, 10) AS joined,
         ROUND(COALESCE((SELECT cost_usd FROM usage WHERE user_id = u.id AND day = ${q(today)}), 0), 3) AS today,
         ROUND(COALESCE((SELECT SUM(cost_usd) FROM usage WHERE user_id = u.id AND day LIKE ${q(today.slice(0, 8) + '%')}), 0), 3) AS month,
         ROUND(COALESCE((SELECT SUM(cost_usd) FROM usage WHERE user_id = u.id), 0), 3) AS total
@@ -153,9 +174,48 @@ switch (cmd) {
     console.log(`Accepted system prompt ${hash.slice(0, 12)}… (${note}).`);
     break;
   }
+  case 'set-group-code': {
+    const v = rest[0];
+    if (!v) { console.error('Usage: node admin.mjs set-group-code <code>   (or "off")'); process.exit(1); }
+    if (v === 'off') {
+      sql(`DELETE FROM settings WHERE key = 'group_code_hash'`);
+      console.log('Self sign-up is OFF. Existing users keep working.');
+    } else {
+      // the app sends it trimmed and lower-cased, so "Matek2026" and "matek2026 " both work
+      const norm = v.trim().toLowerCase();
+      if (norm.length < 6) { console.error('Use at least 6 characters.'); process.exit(1); }
+      sql(`INSERT INTO settings (key, value) VALUES ('group_code_hash', ${q(sha256(norm))})
+           ON CONFLICT(key) DO UPDATE SET value = excluded.value`);
+      console.log(`Self sign-up is ON with group code "${norm}". Tell it to your peers; existing users keep working.`);
+    }
+    break;
+  }
+  case 'set': {
+    const key = SETTING_KEYS[rest[0]];
+    if (!key || rest[1] === undefined) {
+      console.error(`Usage: node admin.mjs set <${Object.keys(SETTING_KEYS).join('|')}> <number|none>`);
+      process.exit(1);
+    }
+    const v = rest[1] === 'none' ? 'NULL' : q(money(rest[1], rest[0]));
+    sql(`INSERT INTO settings (key, value) VALUES (${q(key)}, ${v}) ON CONFLICT(key) DO UPDATE SET value = excluded.value`);
+    console.log(`${rest[0]} = ${rest[1]}`);
+    break;
+  }
+  case 'settings': {
+    const stored = Object.fromEntries(sql('SELECT key, value FROM settings').map(r => [r.key, r.value]));
+    const rows = Object.entries(SETTING_KEYS).map(([name, key]) => ({
+      setting: name,
+      value: key in stored ? (stored[key] ?? 'none') : `${SETTING_DEFAULTS[key] ?? 'none'} (default)`,
+      meaning: SETTING_HELP[name],
+    }));
+    rows.unshift({ setting: 'group code', value: stored.group_code_hash ? 'set (sign-up ON)' : 'not set (sign-up OFF)',
+      meaning: 'node admin.mjs set-group-code …' });
+    console.table(rows);
+    break;
+  }
   case 'prompts':
     console.table(sql('SELECT substr(hash, 1, 16) AS hash, note, added FROM prompts ORDER BY added'));
     break;
   default:
-    console.log(readFileSync(fileURLToPath(import.meta.url), 'utf8').split('\n').slice(1, 15).map(l => l.replace(/^\/\/ ?/, '')).join('\n'));
+    console.log(readFileSync(fileURLToPath(import.meta.url), 'utf8').split('\n').slice(1, 18).map(l => l.replace(/^\/\/ ?/, '')).join('\n'));
 }

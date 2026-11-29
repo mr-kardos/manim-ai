@@ -28,6 +28,28 @@ CREATE TABLE IF NOT EXISTS rate (
   n       INTEGER NOT NULL
 );
 
+-- Settings changed with `node admin.mjs set …` / `set-group-code` (defaults in src/index.js)
+CREATE TABLE IF NOT EXISTS settings (
+  key   TEXT PRIMARY KEY,
+  value TEXT
+);
+
+-- Users who signed up themselves in the app (users added with `admin.mjs add` have no row here)
+CREATE TABLE IF NOT EXISTS signups (
+  user_id INTEGER PRIMARY KEY,
+  ip_hash TEXT NOT NULL,                     -- SHA-256 of the network address, never the address itself
+  day     TEXT NOT NULL
+);
+
+-- Sign-up attempts per network address per day (wrong group codes and successes)
+CREATE TABLE IF NOT EXISTS reg_attempts (
+  ip_hash TEXT NOT NULL,
+  day     TEXT NOT NULL,
+  fails   INTEGER NOT NULL DEFAULT 0,
+  ok      INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY (ip_hash, day)
+);
+
 -- SHA-256 of every system_prompt.md the proxy accepts (one row per released app version)
 CREATE TABLE IF NOT EXISTS prompts (
   hash  TEXT PRIMARY KEY,

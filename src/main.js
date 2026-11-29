@@ -249,7 +249,7 @@ async function afterEnv() {
   if (!(await invoke('has_api_key'))) {
     showSetup();
     $('#setupInstall').hidden = true; $('#setupKey').hidden = false;
-    $('#keyInput').focus();
+    showKeyForm(!PROXY_URL);   // sign-up needs the shared server; without it only the key form makes sense
     return;
   }
   $('#setup').hidden = true; $('#app').hidden = false;
@@ -279,6 +279,50 @@ async function inviteInfo(code) {
 
 function budgetText(i) {
   return `Mai keret: ${fmtLimit(i.today_usd)} / ${fmtLimit(i.daily_usd)}, havi: ${fmtLimit(i.month_usd)} / ${fmtLimit(i.monthly_usd)}.`;
+}
+
+/** First-run window: sign-up (name + group code) or pasting an invite code / own API key. */
+function showKeyForm(keyForm) {
+  $('#signupForm').hidden = keyForm; $('#keyForm').hidden = !keyForm;
+  $('#backToSignup').hidden = !PROXY_URL;
+  (keyForm ? $('#keyInput') : $('#signupName')).focus();
+}
+
+/** Self sign-up on the shared server: it creates this person's invite code, which goes straight into the keychain. */
+async function signup() {
+  const st = $('#signupStatus'), btn = $('#btnSignup');
+  const name = $('#signupName').value.replace(/\s+/g, ' ').trim(), group = $('#signupGroup').value.trim();
+  const problem = m => { st.classList.add('err'); st.textContent = m; };
+  st.classList.remove('err');
+  if (!name.includes(' ') || name.length < 5) return problem('Add meg a teljes neved (vezetéknév és keresztnév).');
+  if (!group) return problem('Add meg a csoportkódot.');
+  btn.disabled = true; st.textContent = 'Hozzáférés létrehozása…';
+  try {
+    const r = await fetch(PROXY_URL + '/v1/register', {
+      method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ name, group_code: group }),
+    }).catch(() => null);
+    if (!r) return problem('Nem érem el a közös szervert. Van internetkapcsolat?');
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok || !j.code) {
+      const msg = (j.error && j.error.message) || `A közös szerver hibát jelzett (${r.status}).`;
+      return problem(msg.replace(/^\[manimai:\w+\]\s*/, ''));
+    }
+    await invoke('set_api_key', { key: j.code });
+    $('#signupGroup').value = '';
+    st.textContent = `Kész, ${j.name}! Napi keret: ${fmtLimit(j.daily_usd)}, havi: ${fmtLimit(j.monthly_usd)}.`;
+    toast(`Üdv, ${j.name}! A hozzáférésed elkészült.`);
+    afterEnv();
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+/** After a revoked / unknown invite code: forget it and show the sign-up window again. */
+async function reRegister() {
+  await invoke('agent_stop').catch(() => {});
+  await invoke('delete_api_key').catch(() => {});
+  afterEnv();
 }
 
 async function verifyKey(key) {
@@ -500,7 +544,7 @@ function onError(message) {
   state.logHasError = true; updateDockBadges();
   // the shared-key proxy's own errors carry a Hungarian message after a [manimai:code] tag
   const proxy = m.match(/\[manimai:(\w+)\]\s*([^'"\n}]+)/);
-  if (proxy) activity(proxy[2].trim(), 'err', ...(proxy[1] === 'bad_code' || proxy[1] === 'revoked' ? ['Beállítások', openSettings] : []));
+  if (proxy) activity(proxy[2].trim(), 'err', ...(proxy[1] === 'bad_code' || proxy[1] === 'revoked' ? ['Újra regisztrálok', reRegister] : []));
   else if (/authentication|401|invalid x-api-key/i.test(m)) activity('Az API-kulcs nem működik.', 'err', 'Beállítások', openSettings);
   else if (/credit balance|billing/i.test(m)) activity('Elfogyott az API-egyenleg. Tölts fel a console.anthropic.com oldalon.', 'err');
   else if (/overloaded|529|rate.?limit|429/i.test(m)) activity('Az API most túlterhelt. Próbáld újra egy perc múlva.', 'err');
@@ -2113,6 +2157,11 @@ function onUsage(u) {
 $('#btnInstall').onclick = () => runInstall(false);
 $('#btnSaveKey').onclick = async () => { if (await saveKey($('#keyInput'), $('#keyStatus'))) afterEnv(); };
 $('#keyInput').onkeydown = e => { if (e.key === 'Enter') $('#btnSaveKey').click(); };
+$('#btnSignup').onclick = signup;
+$('#signupName').onkeydown = e => { if (e.key === 'Enter') $('#signupGroup').focus(); };
+$('#signupGroup').onkeydown = e => { if (e.key === 'Enter') signup(); };
+$('#linkHaveKey').onclick = e => { e.preventDefault(); showKeyForm(true); };
+$('#linkSignup').onclick = e => { e.preventDefault(); showKeyForm(false); };
 document.addEventListener('click', e => { const a = e.target.closest('[data-link]'); if (a) { e.preventDefault(); openLink(a.dataset.link); } });
 
 $('#btnNew').onclick = () => {

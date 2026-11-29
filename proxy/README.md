@@ -5,7 +5,9 @@ AI on **your** Anthropic account without ever seeing your API key.
 
 - You keep the real Anthropic key. It is stored only at Cloudflare, encrypted.
 - Each peer gets a personal **invite code** that looks like `mai_0123456789abcdefghjkmnpqrstvwx`.
-  They paste it into the app where an API key would go. That is all they ever do.
+  Either they sign up in the app with their name and a shared group code and the app gets the
+  code by itself ([step 11 A](#a-automatic-sign-up-with-a-group-code-recommended)), or you make
+  the code and they paste it in.
 - The Worker checks the code, checks the person's spending limit, and forwards the request to
   Anthropic with your key. It records how much each person spent.
 - If a code leaks or someone overuses it, you switch off that one code. Nobody else is affected.
@@ -314,6 +316,122 @@ The app has to know your proxy URL.
 
 ## 11. Invite your peers
 
+There are two ways. **A** is the easy one: peers sign themselves up in the app and you only keep
+an eye on the list. **B** is the manual way: you make each code yourself. They work side by side.
+
+### A. Automatic sign-up with a group code (recommended)
+
+How it works for a peer: they install the app, and the first window asks for their **full name**
+and the **group code** („csoportkód”). They click **Belépés**, and their personal code is created
+and saved in the app automatically. They never see or copy a code.
+
+The group code is one shared word that you tell your peers once (in person, or in your own group
+chat). It stops strangers who find the app on GitHub from signing up.
+
+**One-time setup** (needs app version 0.2.6 or newer on your peers' computers):
+
+1. Go to the proxy folder:
+
+   ```powershell
+   cd C:\Users\kardo\manim-ai\proxy
+   ```
+
+2. Add the new tables to the database. This is safe to run again; it never deletes anything.
+
+   ```powershell
+   npm run db:init
+   ```
+
+3. Put the new Worker online:
+
+   ```powershell
+   npm run deploy
+   ```
+
+4. **Set a total limit for everyone together.** This is your protection if the group code leaks:
+   whatever happens, all users together can't spend more than this. Pick amounts below the
+   workspace spend limit from [step 2](#2-make-a-separate-key-in-the-anthropic-console).
+
+   ```powershell
+   node admin.mjs set global-daily 10
+   ```
+
+   ```powershell
+   node admin.mjs set global-monthly 60
+   ```
+
+5. Choose the group code and switch sign-up on. Use at least 6 characters; capital letters and
+   spaces at the ends don't matter.
+
+   ```powershell
+   node admin.mjs set-group-code matek2026
+   ```
+
+6. Check everything:
+
+   ```powershell
+   node admin.mjs settings
+   ```
+
+7. **Optional: get a message for every sign-up.** If you use Discord, open your server's
+   **Server Settings → Integrations → Webhooks → New Webhook**, pick a channel and click
+   **Copy Webhook URL**. Then:
+
+   ```powershell
+   npx wrangler secret put NOTIFY_WEBHOOK
+   ```
+
+   Paste the webhook address when it asks. From now on, every sign-up posts a line like
+   *„Manim AI: új regisztráció – Kiss Anna (#12). Letiltás: node admin.mjs revoke 12”*.
+   (A Slack incoming-webhook address works too.)
+
+**Your everyday job:** look at `node admin.mjs list` now and then. The **via** column says `app`
+for people who signed themselves up. If you don't recognise a name, switch it off:
+
+```powershell
+node admin.mjs revoke 12
+```
+
+(You can use the number from the **id** column or the exact name.) If you switched off someone by
+mistake, they see a message in the app with an **Újra regisztrálok** button and can sign up again
+with the group code. Their new account is listed as, for example, `Kiss Anna (2)`.
+
+**Default limits for new sign-ups** are $1 a day and $10 a month. Raise them for people you know:
+
+```powershell
+node admin.mjs limit "Kiss Anna" --daily 3 --monthly 30
+```
+
+or change the default for everyone who signs up from now on:
+
+```powershell
+node admin.mjs set default-daily 2
+```
+
+**Sign-up limits:** at most 10 sign-ups a day from one network address (a school's Wi-Fi counts as
+one address) and 20 a day in total. Change them with `set signups-per-network` and
+`set signups-per-day`.
+
+**If the group code leaks**, change it. People who already signed up keep working:
+
+```powershell
+node admin.mjs set-group-code ujkod2027
+```
+
+To switch self sign-up off completely:
+
+```powershell
+node admin.mjs set-group-code off
+```
+
+A message you can send your peers (in Hungarian):
+
+> Szia! Itt a Manim AI: https://github.com/mr-kardos/matekos-animacio/releases
+> Telepítsd, és az első indításnál add meg a teljes neved és ezt a csoportkódot: `matek2026`
+> A kódot ne add tovább senkinek.
+
+### B. Make a code by hand
+
 For each person:
 
 1. Make a code. The defaults are $2 a day and $20 a month. Change them with `--daily` and
@@ -328,8 +446,9 @@ For each person:
 
 A message you can send them (in Hungarian):
 
-> Szia! Itt a Manim AI: [link a letöltéshez]. Telepítsd, és amikor az első indításnál kulcsot kér,
-> másold be ezt a meghívókódot: `mai_…`
+> Szia! Itt a Manim AI: https://github.com/mr-kardos/matekos-animacio/releases
+> Telepítsd, az első indításnál kattints a „Van már meghívókódom vagy saját API-kulcsom” linkre,
+> és másold be ezt a meghívókódot: `mai_…`
 > Ne add tovább senkinek, ez a te személyes kódod. Naponta $2 a kereted.
 
 If someone loses their code, give them a new one. The old one stops working at once:
@@ -355,6 +474,11 @@ Run these from `C:\Users\kardo\manim-ai\proxy`.
 | Switch them back on | `node admin.mjs unrevoke "Name"` |
 | Replace a lost or leaked code | `node admin.mjs new-code "Name"` |
 | List approved system prompts | `node admin.mjs prompts` |
+| Switch self sign-up on / change the group code | `node admin.mjs set-group-code matek2026` |
+| Switch self sign-up off | `node admin.mjs set-group-code off` |
+| Total limit for everyone together | `node admin.mjs set global-daily 10` / `set global-monthly 60` |
+| Limits for new sign-ups | `node admin.mjs set default-daily 1` / `set default-monthly 10` |
+| See all settings | `node admin.mjs settings` |
 | Show all commands | `node admin.mjs` |
 
 Good to know:
@@ -434,6 +558,21 @@ repository is on the same version that your peers have installed.
 `PROXY_URL` in `src/main.js` is empty in the build that person installed. Do
 [step 10](#10-connect-the-app-to-the-worker) and release a new version.
 
+**„Hibás csoportkód.”** when signing up
+The group code doesn't match. Check it with the person, or set it again with `set-group-code`.
+After 10 wrong tries in a day, that network is blocked from signing up until the next day.
+
+**„Az önálló regisztráció most ki van kapcsolva.”**
+No group code is set. Run `node admin.mjs set-group-code …`, or send them a code made by hand.
+
+**„Erről a hálózatról ma már sokan regisztráltak…” / „Ma már túl sokan regisztráltak…”**
+A sign-up limit was reached. If it's your colleagues on the school Wi-Fi, raise it:
+`node admin.mjs set signups-per-network 30`.
+
+**„A közös keret mára elfogyott.”**
+The total limit for everyone was reached (`global-daily` or `global-monthly`). Check
+`node admin.mjs usage 7` for who used it, then raise the limit or revoke someone.
+
 **See what the Worker is doing right now**
 This shows every request live (press Ctrl+C to stop):
 
@@ -455,6 +594,10 @@ You can also open the Cloudflare dashboard → **Workers & Pages** → `manim-ai
   output tokens, exactly the app's two tools, and only the approved system prompt. All other
   Anthropic features (other endpoints, web search, file uploads and so on) are closed.
 - Every person has a daily and a monthly limit, and you can switch anyone off at once.
+- Self sign-up needs the group code, is limited per network and per day, and a wrong code is
+  blocked after 10 tries a day. Network addresses are stored only as a fingerprint.
+- The total limit (`global-daily`, `global-monthly`) caps all users together, including any
+  strangers who got hold of the group code.
 - On top of all this, the workspace spend limit caps the total bill.
 
 **Not fully protected:**
@@ -462,6 +605,9 @@ You can also open the Cloudflare dashboard → **Workers & Pages** → `manim-ai
 - A determined peer could write requests by hand that look exactly like the app's, using their
   own code. That spends only **their own** limit and shows up under their name in
   `node admin.mjs usage`. No free setup can rule this out completely.
+- Anyone who knows the group code can sign up under any name. You only notice them in `list`
+  (or in the Discord message), and a revoked stranger can sign up again until you change the
+  group code. Their spending stays within the default limits and the total limit.
 - If a request is stopped halfway (the Stop button), part of its cost may not be recorded.
   Anthropic still charges for it, so `list` can show slightly less than the Console's Usage page.
 

@@ -33,6 +33,21 @@
         <details class="log"><summary>Részletek</summary><pre id="setupLog"></pre></details>
       </div>
       <div id="setupKey" hidden>
+       <div id="signupForm">
+        <p class="lead">Utolsó lépés: add meg a neved és a csoportkódot, amit attól kaptál, akitől az appot. A hozzáférésed automatikusan elkészül.</p>
+        <label class="field">
+          <span>Teljes név</span>
+          <input id="signupName" placeholder="pl. Kiss Anna" autocomplete="name" spellcheck="false" maxlength="60" />
+        </label>
+        <label class="field">
+          <span>Csoportkód</span>
+          <input id="signupGroup" autocomplete="off" spellcheck="false" maxlength="60" />
+        </label>
+        <p class="status" id="signupStatus"></p>
+        <div class="row"><button class="primary" id="btnSignup"><i data-ico="check"></i><span>Belépés</span></button></div>
+        <p class="hint"><a href="#" id="linkHaveKey">Van már meghívókódom vagy saját API-kulcsom</a></p>
+       </div>
+       <div id="keyForm" hidden>
         <p class="lead">Utolsó lépés: a meghívókódod vagy a saját Anthropic API-kulcsod. A gép jelszókezelőjében tárolom, máshová nem kerül.</p>
         <label class="field">
           <span>Meghívókód vagy API-kulcs</span>
@@ -44,6 +59,8 @@
         <p class="hint">Ha kaptál meghívókódot (<code>mai_</code> kezdetű), egyszerűen másold be. Saját kulcsot a <a href="#" data-link="https://console.anthropic.com/settings/keys">console.anthropic.com</a> oldalon hozhatsz létre.</p>
         <p class="status" id="keyStatus"></p>
         <div class="row"><button class="primary" id="btnSaveKey"><i data-ico="check"></i><span>Kulcs mentése</span></button></div>
+        <p class="hint" id="backToSignup"><a href="#" id="linkSignup">Vissza a regisztrációhoz</a></p>
+       </div>
       </div>
     </div>
   </section>

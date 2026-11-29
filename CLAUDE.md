@@ -171,6 +171,14 @@ Models: `claude-sonnet-5-5` (default), `claude-opus-5-5`. Manim pinned to 0.22.1
   per-user daily/monthly USD limits (Hungarian days), a per-minute limit and revocation, and meters
   cost from the stream. Its errors carry `[manimai:code] <Hungarian message>`, shown as is by onError.
   Keep its PRICES / MAX_TOKENS / tool names in sync with config.py and agent.py.
+- Self sign-up (v0.2.6): the first-run window asks for full name + group code („csoportkód”) and
+  POSTs to the proxy's `/v1/register`, which creates the user and returns the `mai_` code; the app
+  saves it in the keychain. "Van már meghívókódom…" switches to the old paste-a-code/key form.
+  Proxy side: `settings` table (group code hash, default limits for sign-ups, sign-ups per network
+  address / per day, total caps for all users), `signups` and `reg_attempts` tables (IP hashes only),
+  optional NOTIFY_WEBHOOK secret (Discord/Slack) per sign-up. Duplicate names get " (2)". A revoked
+  or unknown code shows „Újra regisztrálok”, which deletes the key and reopens the sign-up window.
+  schema.sql is CREATE IF NOT EXISTS only, so `npm run db:init` is safe to re-run after updates.
 
 ## Hard-won lessons (do not regress)
 
