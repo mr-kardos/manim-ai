@@ -147,11 +147,22 @@ async function bumpAttempt(env, ipHash, day, col) {
 
 async function notify(env, text) {
   if (!env.NOTIFY_WEBHOOK) return;
-  // Discord reads `content`, Slack and most chat webhooks read `text`
-  await fetch(env.NOTIFY_WEBHOOK, {
-    method: 'POST', headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ content: text, text }),
-  }).catch(e => console.error('notify failed', e));
+  let url = env.NOTIFY_WEBHOOK, body;
+  const u = new URL(url);
+  if (u.hostname === 'api.telegram.org') {
+    // https://api.telegram.org/bot<TOKEN>/sendMessage?chat_id=<ID>: Telegram wants chat_id + text in the body
+    body = { chat_id: u.searchParams.get('chat_id'), text };
+    u.search = '';
+    url = u.toString();
+  } else {
+    body = { content: text, text };   // Discord reads `content`, Slack and most chat webhooks read `text`
+  }
+  try {
+    const r = await fetch(url, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+    if (!r.ok) console.error('notify failed', r.status, (await r.text()).slice(0, 200));
+  } catch (e) {
+    console.error('notify failed', e);
+  }
 }
 
 async function register(req, env, ctx) {

@@ -385,6 +385,30 @@ chat). It stops strangers who find the app on GitHub from signing up.
    *„Manim AI: új regisztráció – Kiss Anna (#12). Letiltás: node admin.mjs revoke 12”*.
    (A Slack incoming-webhook address works too.)
 
+   **Telegram instead of Discord:**
+
+   1. In Telegram, open **@BotFather**, send `/newbot`, and choose a name and a username ending in
+      `bot`. BotFather replies with a **token** like `123456789:AAH…`. Keep it private.
+   2. Open your bot from the link in BotFather's reply and send it any message, e.g. `szia`.
+   3. In a browser, open `https://api.telegram.org/bot<TOKEN>/getUpdates` (your token in place of
+      `<TOKEN>`, directly after `bot`). Find `"chat":{"id":123456789` — that number is your
+      **chat id**. If the page shows `"result":[]`, send the bot another message and reload.
+   4. Run `npx wrangler secret put NOTIFY_WEBHOOK` and paste:
+      `https://api.telegram.org/bot<TOKEN>/sendMessage?chat_id=<CHAT_ID>`
+
+   **Test it** with a made-up sign-up (put your group code in), then remove the test user:
+
+   ```powershell
+   curl.exe -X POST -H "content-type: application/json" -d "{\"name\":\"Teszt Elek\",\"group_code\":\"YOURGROUPCODE\"}" https://manim-ai-proxy.manim-ai-krisz.workers.dev/v1/register
+   ```
+
+   ```powershell
+   node admin.mjs revoke "Teszt Elek"
+   ```
+
+   If no message arrives, run `npx wrangler tail`, repeat the sign-up with another name, and look
+   for a `notify failed` line: it shows what Telegram or Discord answered.
+
 **Your everyday job:** look at `node admin.mjs list` now and then. The **via** column says `app`
 for people who signed themselves up. If you don't recognise a name, switch it off:
 
