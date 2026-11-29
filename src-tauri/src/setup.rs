@@ -50,7 +50,7 @@ pub fn env_status(app: AppHandle) -> EnvStatus {
         ready: installed && !outdated,
         engine_outdated: outdated,
         env_dir: paths::env_dir().to_string_lossy().into(),
-        projects_dir: paths::app_home(&app).join("projects").to_string_lossy().into(),
+        projects_dir: paths::app_home(&app).join("Projektek").to_string_lossy().into(),
     }
 }
 

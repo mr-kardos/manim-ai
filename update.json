@@ -1,5 +1,5 @@
 {
-  "version": "0.2.6",
-  "message": "Megjelent a Manim AI új verziója! Mostantól névvel és csoportkóddal is beléphetsz.",
+  "version": "0.2.7",
+  "message": "Megjelent a Manim AI új verziója! Magyar mappanevek, javított oldalsáv, és a szünet gomb is működik lejátszás közben.",
   "url": "https://github.com/mr-kardos/matekos-animacio/releases"
 }

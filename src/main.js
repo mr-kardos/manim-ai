@@ -1029,8 +1029,14 @@ function updateTransport() {
   if (v.hidden) return;
   const cur = v.currentTime || 0, dur = Number.isFinite(v.duration) ? v.duration : 0;
   const playing = !(v.paused || v.ended);
-  $('#btnPlay').innerHTML = icon(playing ? 'pause' : 'play');
-  $('#btnPlay').setAttribute('aria-label', playing ? 'Megállítás' : 'Lejátszás');
+  // Runs every frame while playing: only rebuild the icon when the state changes, otherwise the
+  // button's content is replaced between mousedown and mouseup and the click never fires.
+  const pb = $('#btnPlay');
+  if (pb.dataset.playing !== String(playing)) {
+    pb.dataset.playing = String(playing);
+    pb.innerHTML = icon(playing ? 'pause' : 'play');
+    pb.setAttribute('aria-label', playing ? 'Megállítás' : 'Lejátszás');
+  }
   $('#timeLabel').textContent = `${fmtTimecode(cur)} / ${fmtTimecode(dur)}`;
   const pct = dur > 0 ? Math.min(100, Math.max(0, 100 * cur / dur)) : 0;
   $('#scrubFill').style.width = pct + '%';

@@ -564,7 +564,7 @@ class Agent:
             self.emit({"type": "cancelled"})
             return
         if res.ok and res.video:
-            dest = self.project.root / "exports" / res.video.name
+            dest = self.project.dir("exports") / res.video.name
             plan = self.project.plan
             clips = [c for c in plan["clips"] if self.project.clip_path(c).exists()]
             overlays = [o for o in plan["overlays"] if (self.project.overlay_dir / o["file"]).exists()]

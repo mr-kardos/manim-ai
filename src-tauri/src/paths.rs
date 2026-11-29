@@ -2,7 +2,7 @@
 //!
 //! * env dir: private Python, Manim, TinyTeX (~600 MB). Must contain no spaces or
 //!   accented letters, because LaTeX breaks on them (think C:\Users\Krisztián).
-//! * projects: the user's animations, in Documents/Manim AI (visible, easy to back up).
+//! * projects: the user's animations, in Documents/Manim AI/Projektek (visible, easy to back up).
 
 use std::path::{Path, PathBuf};
 use std::process::Command;

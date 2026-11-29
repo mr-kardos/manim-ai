@@ -200,7 +200,7 @@ class Bridge:
         elif cmd == "code":
             v = msg.get("version")
             p = self.agent.project
-            path = p.root / "versions" / f"v{int(v):03d}.py" if v else p.scene_file
+            path = p.dir("versions") / f"v{int(v):03d}.py" if v else p.scene_file
             emit({"type": "code", "version": v, "code": path.read_text(encoding="utf-8") if path.exists() else ""})
         elif cmd == "save_code":
             self.run_in_background(self.agent.apply_code, msg.get("code") or "")

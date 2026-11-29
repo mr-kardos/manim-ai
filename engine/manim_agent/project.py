@@ -1,14 +1,18 @@
 """A project folder: current scene, saved versions, renders, exports and chat history.
+Folder names are Hungarian (the user browses them); the code uses the English keys of DIRS.
 
-<projects>/<name>/
-    scene.py            current working code (may be broken mid-fix)
-    versions/v003.py    code of every successful preview render
-    renders/v003.mp4    the matching preview video
-    renders/v003.json   its timeline (when each animation starts) and scenes, for the editors
-    audio/              narration files added on the scene timeline
-    exports/            final high-quality renders
-    history.json        conversation (images stripped)
-    media/              manim's working directory (cache, partial files)
+Projektek/<name>/
+    scene.py                  current working code (may be broken mid-fix)
+    Változatok/v003.py        code of every successful preview render        (key "versions")
+    Előnézetek/v003.mp4       the matching preview video                     (key "renders")
+    Előnézetek/v003.json      its timeline and scenes, for the editors
+    Hangok/                   narration files added on the scene timeline    (key "audio")
+    Fedővideók/               overlay track videos                           (key "overlay")
+    Exportált videók/         final high-quality renders                     (key "exports")
+    history.json              conversation (images stripped)
+    Gyorsítótár/              manim's working directory (cache, partial files) (key "media")
+
+Folders made by older versions (English names, "projects") are renamed on first use.
 """
 from __future__ import annotations
 
@@ -27,16 +31,43 @@ def slugify(text: str) -> str:
     return s[:40] or "untitled"
 
 
+DIRS = {"versions": "Változatok", "renders": "Előnézetek", "exports": "Exportált videók",
+        "media": "Gyorsítótár", "audio": "Hangok", "overlay": "Fedővideók"}
+
+
+def _migrate_dir(old: Path, new: Path) -> None:
+    """Renames a folder made by an older version to its Hungarian name (keeps the old one on failure)."""
+    try:
+        if old.is_dir() and not new.exists():
+            old.rename(new)
+    except OSError:
+        pass
+
+
+def ensure_base(base: Path) -> Path:
+    """The projects folder; renames the old "projects" folder next to it to "Projektek"."""
+    _migrate_dir(base.parent / "projects", base)
+    return base
+
+
 class Project:
     def __init__(self, root: Path):
         self.root = root
-        for sub in ("versions", "renders", "exports", "media", "audio"):
-            (root / sub).mkdir(parents=True, exist_ok=True)
+        root.mkdir(parents=True, exist_ok=True)
+        for key, name in DIRS.items():
+            _migrate_dir(root / key, root / name)
+        for key in ("versions", "renders", "exports", "media", "audio"):
+            self.dir(key).mkdir(parents=True, exist_ok=True)
+
+    def dir(self, key: str) -> Path:
+        """A project subfolder by its English key (see DIRS)."""
+        return self.root / DIRS[key]
 
     # --- creation / lookup -------------------------------------------------
     @classmethod
     def create(cls, name: str, base: Path = cfg.PROJECTS_DIR) -> "Project":
         slug = slugify(name)
+        ensure_base(base)
         root = base / slug
         n = 2
         while root.exists():
@@ -163,7 +194,7 @@ class Project:
 
     def exports_list(self) -> list[dict]:
         """Previously exported final videos in exports/, newest first."""
-        exp_dir = self.root / "exports"
+        exp_dir = self.dir("exports")
         if not exp_dir.exists():
             return []
         items = []
@@ -190,9 +221,9 @@ class Project:
             if src.is_file():
                 shutil.copy2(src, copy_proj.root / fname)
         for sub in ("versions", "renders", "audio", "overlay"):
-            src_dir = self.root / sub
+            src_dir = self.dir(sub)
             if src_dir.is_dir():
-                dst_dir = copy_proj.root / sub
+                dst_dir = copy_proj.dir(sub)
                 dst_dir.mkdir(parents=True, exist_ok=True)
                 for item in src_dir.iterdir():
                     if item.is_file():
@@ -211,14 +242,16 @@ class Project:
     @classmethod
     def open(cls, name_or_path: str, base: Path = cfg.PROJECTS_DIR) -> "Project":
         p = Path(name_or_path)
-        root = p if p.is_dir() else base / name_or_path
+        root = p if p.is_dir() else ensure_base(base) / name_or_path
+        if not root.is_dir() and p.parent.name == "projects":      # path saved by an older version
+            root = ensure_base(p.parent.parent / base.name) / p.name
         if not root.is_dir():
             raise FileNotFoundError(f"No project at {root}")
         return cls(root)
 
     @staticmethod
     def list_all(base: Path = cfg.PROJECTS_DIR) -> list[str]:
-        if not base.exists():
+        if not ensure_base(base).exists():
             return []
         return sorted(p.name for p in base.iterdir() if p.is_dir())
 
@@ -234,7 +267,7 @@ class Project:
 
     @property
     def media_dir(self) -> Path:
-        return self.root / "media"
+        return self.dir("media")
 
     def read_code(self) -> str:
         return self.scene_file.read_text(encoding="utf-8") if self.scene_file.exists() else ""
@@ -244,19 +277,19 @@ class Project:
 
     # --- versions ----------------------------------------------------------
     def versions(self) -> list[int]:
-        return sorted(int(p.stem[1:]) for p in (self.root / "versions").glob("v*.py"))
+        return sorted(int(p.stem[1:]) for p in (self.dir("versions")).glob("v*.py"))
 
     def save_version(self, video: Path, timeline: list | None = None, sections: list | None = None) -> int:
         n = (self.versions() or [0])[-1] + 1
-        shutil.copy2(self.scene_file, self.root / "versions" / f"v{n:03d}.py")
-        shutil.copy2(video, self.root / "renders" / f"v{n:03d}.mp4")
-        (self.root / "renders" / f"v{n:03d}.json").write_text(
+        shutil.copy2(self.scene_file, self.dir("versions") / f"v{n:03d}.py")
+        shutil.copy2(video, self.dir("renders") / f"v{n:03d}.mp4")
+        (self.dir("renders") / f"v{n:03d}.json").write_text(
             json.dumps({"timeline": timeline or [], "sections": sections or []}), encoding="utf-8")
         return n
 
     def _render_info(self, n: int) -> dict:
         try:
-            return json.loads((self.root / "renders" / f"v{n:03d}.json").read_text(encoding="utf-8"))
+            return json.loads((self.dir("renders") / f"v{n:03d}.json").read_text(encoding="utf-8"))
         except (OSError, ValueError):
             return {}
 
@@ -271,30 +304,30 @@ class Project:
     # --- narration audio -------------------------------------------------------
     @property
     def audio_dir(self) -> Path:
-        return self.root / "audio"
+        return self.dir("audio")
 
     @property
     def overlay_dir(self) -> Path:
         """Videos of the overlay track (e.g. a green-screen speaker)."""
-        return self.root / "overlay"
+        return self.dir("overlay")
 
     def clip_path(self, clip: dict) -> Path:
-        """File of an audio clip: its own file in audio/, or the sound of an overlay video."""
+        """File of an audio clip: its own file in Hangok/, or the sound of an overlay video."""
         return (self.overlay_dir if clip.get("src") == "overlay" else self.audio_dir) / clip["file"]
 
     def current_version(self) -> int | None:
         """The newest version whose code is exactly the current scene.py (None if it was changed)."""
         code = self.read_code()
         for n in reversed(self.versions()):
-            if (self.root / "versions" / f"v{n:03d}.py").read_text(encoding="utf-8") == code:
+            if (self.dir("versions") / f"v{n:03d}.py").read_text(encoding="utf-8") == code:
                 return n
         return None
 
     def version_video(self, n: int) -> Path:
-        return self.root / "renders" / f"v{n:03d}.mp4"
+        return self.dir("renders") / f"v{n:03d}.mp4"
 
     def restore_version(self, n: int) -> None:
-        src = self.root / "versions" / f"v{n:03d}.py"
+        src = self.dir("versions") / f"v{n:03d}.py"
         if not src.exists():
             raise FileNotFoundError(f"Version {n} does not exist")
         shutil.copy2(src, self.scene_file)

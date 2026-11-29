@@ -12,7 +12,7 @@ Python, Manim and LaTeX (about 600 MB, a few minutes, once) and asks for an
 [Anthropic API key](https://console.anthropic.com/settings/keys), which is stored in the
 system keychain.
 
-- Projects: `Documents/Manim AI/projects/<name>/` (every preview version, final videos in `exports/`)
+- Projects: `Documents/Manim AI/Projektek/<name>/` (every preview version in `Változatok/` + `Előnézetek/`, final videos in `Exportált videók/`)
 - Environment: `%LOCALAPPDATA%\ManimAI` (or `C:\ProgramData\ManimAI` if the user name has accents
   or spaces), `~/Library/ManimAI` on macOS. Settings → *Környezet törlése* removes it; the Windows
   uninstaller removes it too when "delete app data" is ticked.

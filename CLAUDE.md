@@ -11,7 +11,7 @@ Matekos Doksi and Prezi (same Tauri + vanilla JS + Vite stack, same NSIS/univers
 
 This file replaces a long claude.ai planning/building conversation; everything decided there is below.
 
-## Current status (v0.2.6)
+## Current status (v0.2.7)
 
 - **Fixed in `0cbe10f`; the Windows and macOS builds both passed and v0.1.8 is published as a prerelease.** Cause: commit `5fdda46` (v0.1.8) put the v0.1.8
   files flattened into the repo ROOT, while `src-tauri/`, `engine/` and `src/` still held v0.1.7
@@ -40,7 +40,7 @@ src-tauri/src/
   setup.rs   first-run install: uv sidecar → Python 3.12 venv → engine+Manim → TinyTeX → self-test
   agent.rs   spawns `python -m manim_agent.bridge`, relays JSON lines (stdin ↔ `agent-event`)
   keys.rs    Anthropic API key in OS keychain (keyring crate, per-OS features)
-  paths.rs   env dir (ASCII-safe!), projects in Documents/Manim AI
+  paths.rs   env dir (ASCII-safe!), projects in Documents/Manim AI/Projektek
 engine/manim_agent/ (Python, bundled as a Tauri resource, installed into the private venv)
   bridge.py        JSON-lines protocol (documented at the top of the file); worker thread + cancel
   agent.py         Claude tool loop (write_scene / edit_scene), retries, cost accounting,
@@ -102,6 +102,12 @@ Models: `claude-sonnet-5-5` (default), `claude-opus-5-5`. Manim pinned to 0.22.1
 - Side panels are resizable by dragging their inner edge (widths in localStorage, double-click resets).
   Projects can be pinned (meta.json `pinned`, listed first) and deleted; deleting moves the folder to
   "Törölt projektek" next to the projects folder rather than erasing it.
+- Project folders have Hungarian names: `Documents/Manim AI/Projektek/<name>/` with `Változatok`,
+  `Előnézetek`, `Exportált videók`, `Hangok`, `Fedővideók`, `Gyorsítótár` (project.DIRS; code uses the
+  English keys versions/renders/exports/audio/overlay/media via `Project.dir(key)`). Old English
+  folders are renamed on first use. Inside `.manimai` zips the English keys stay (format 1).
+- Sidebar: version number sits next to the "Manim AI" title; project row tools (pin/duplicate/delete)
+  float over the title on hover instead of reserving a column, so titles use the full width.
 - Sliders, checkboxes and radios use the accent colour (global `accent-color` + styled range track;
   main.js paintRange sets the filled part). The timeline play/pause button is a round accent circle.
 - Progress bars: overall install progress on the setup page (only LaTeX reports a real %, the other

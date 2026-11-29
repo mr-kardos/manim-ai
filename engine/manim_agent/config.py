@@ -23,7 +23,7 @@ FRAME_MAX_WIDTH = 960
 # which saves whole render rounds (each one re-reads the conversation and preview frames).
 EFFORT = os.environ.get("MANIM_AGENT_EFFORT", "high")
 
-PROJECTS_DIR = Path(os.environ.get("MANIM_AGENT_HOME", Path.home() / "ManimAgent")) / "projects"
+PROJECTS_DIR = Path(os.environ.get("MANIM_AGENT_HOME", Path.home() / "ManimAgent")) / "Projektek"
 
 # LaTeX is fragile with spaces / accented letters in paths (e.g. C:\\Users\\Krisztián\\...),
 # so the desktop app points this at an ASCII-only folder.

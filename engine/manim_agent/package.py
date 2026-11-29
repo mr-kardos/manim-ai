@@ -6,6 +6,9 @@ they can be re-created.
     manimai.json        format marker: {"format": 1, "app_version": ..., "title": ...}
     meta.json, scene.py, history.json
     versions/ renders/ audio/ overlay/
+
+Inside the zip the folders keep their English keys (format 1, readable by older versions);
+on disk they are the Hungarian names of project.DIRS.
 """
 from __future__ import annotations
 
@@ -15,7 +18,7 @@ from pathlib import Path, PurePosixPath
 
 from . import config as cfg
 from ._version import APP_VERSION
-from .project import Project
+from .project import DIRS as PROJECT_DIRS, Project
 
 FORMAT = 1
 EXT = ".manimai"
@@ -37,7 +40,7 @@ def export_project(project: Project, dest: str | Path) -> Path:
             if (root / name).is_file():
                 z.write(root / name, name)
         for sub in DIRS:
-            d = root / sub
+            d = project.dir(sub)
             if not d.is_dir():
                 continue
             for f in sorted(d.iterdir()):
@@ -93,7 +96,8 @@ def import_project(src: str | Path, base: Path = cfg.PROJECTS_DIR) -> Project:
                 rel = _safe_name(info.filename)
                 if rel is None:
                     continue
-                target = project.root / rel
+                parts = rel.split("/")
+                target = project.root / rel if len(parts) == 1 else project.root / PROJECT_DIRS[parts[0]] / parts[1]
                 target.parent.mkdir(parents=True, exist_ok=True)
                 with z.open(info) as fsrc, open(target, "wb") as fdst:
                     while chunk := fsrc.read(1 << 20):
